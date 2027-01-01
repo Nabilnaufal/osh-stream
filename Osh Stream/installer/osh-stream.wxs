@@ -12,7 +12,7 @@
   <!-- Never change the UpgradeCode: it is how a new version finds and replaces the old one.
        WiX v4 omits ProductCode so a fresh ProductCode GUID is auto-generated on every build,
        which MajorUpgrade requires for both major and same-version upgrades. -->
-  <Package Name="Osh Stream" Manufacturer="SVHYPER - X" Version="$(var.Version)" Language="1033"
+    <Package Name="Osh Stream" Manufacturer="Nabil" Version="$(var.Version)" Language="1033"
            UpgradeCode="E168E922-8DC3-4869-9E52-2ED4E84B8ED4" Scope="perUser">
     <SummaryInformation Description="Osh Stream $(var.Version) installer" />
     <!-- Same-version upgrades too: a rebuilt package of one version replaces the other instead of

@@ -1,6 +1,6 @@
 # Contributing to Osh Stream
 
-Thanks for helping! Osh Stream (developed by SVHYPER - X) is maintained on a best-effort basis, so answers can take a few days.
+Thanks for helping! Osh Stream is maintained on a best-effort basis, so answers can take a few days.
 
 ## Reporting a bug
 

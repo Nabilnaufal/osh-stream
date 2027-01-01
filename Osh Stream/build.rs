@@ -172,8 +172,8 @@ fn main() {
         res.set_icon(ico_path.to_str().unwrap());
         res.set("ProductName", "Osh Stream");
         res.set("FileDescription", "Osh Stream - Screen Recorder & Livestream Studio");
-        res.set("CompanyName", "SVHYPER - X");
-        res.set("LegalCopyright", "Copyright © 2026 SVHYPER - X");
+        res.set("CompanyName", "Nabil");
+        res.set("LegalCopyright", "Copyright © 2027 Nabil");
         res.set("OriginalFilename", "osh-stream.exe");
         res.set("InternalName", "osh-stream");
         res.compile().expect("embed Windows resources");

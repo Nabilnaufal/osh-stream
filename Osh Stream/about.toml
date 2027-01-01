@@ -1,4 +1,4 @@
-# Osh Stream (SVHYPER - X) cargo-about configuration: https://embarkstudios.github.io/cargo-about/
+# Osh Stream cargo-about configuration: https://embarkstudios.github.io/cargo-about/
 # Generates THIRD-PARTY-LICENSES.html for release builds. Keep `accepted` in
 # sync with `licenses.allow` in deny.toml.
 

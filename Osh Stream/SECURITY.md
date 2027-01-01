@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Report vulnerabilities privately to **SVHYPER - X**.
+Report vulnerabilities privately to the repository owner through GitHub's private vulnerability reporting.
 **Do not open a public issue.**
 
 Please include the Osh Stream version (or commit), your Windows version, the steps to reproduce and
@@ -15,7 +15,7 @@ Only the latest release receives fixes.
 
 ## Scope
 
-Osh Stream is a local desktop application for Windows developed by SVHYPER - X. It runs with the
+Osh Stream is a local desktop application for Windows. It runs with the
 privileges of the user who starts it. A portable copy needs no installation. The optional MSI
 installs for the current user under `%LOCALAPPDATA%\Programs\osh-stream`, with a Start menu shortcut
 and an optional desktop shortcut.

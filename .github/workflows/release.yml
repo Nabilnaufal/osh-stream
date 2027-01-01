@@ -75,7 +75,7 @@ jobs:
           <!doctype html>
           <html lang="en"><head><meta charset="utf-8"><title>Osh Stream Third-Party Licenses</title></head>
           <body><h1>Osh Stream License Notice</h1><pre>$lic</pre>
-          <p>Developed by SVHYPER - X. Full dependency metadata is recorded in Cargo.lock.</p>
+          <p>Full dependency metadata is recorded in Cargo.lock.</p>
           </body></html>
           "@ | Set-Content -Path 'dist\THIRD-PARTY-LICENSES.html' -Encoding utf8
           }
@@ -87,6 +87,17 @@ jobs:
           $tools | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           $env:PATH = "$tools;$env:PATH"
           wix extension add --global WixToolset.UI.wixext/6.0.2
+
+      - name: Scan release executable with Microsoft Defender
+        run: |
+          $scanPath = (Resolve-Path 'dist\osh-stream.exe').Path
+          Start-MpScan -ScanType CustomScan -ScanPath $scanPath
+          $detections = Get-MpThreatDetection -ErrorAction SilentlyContinue |
+            Where-Object { $_.Resources -match [regex]::Escape($scanPath) }
+          if ($detections) {
+            $detections | Format-List *
+            throw 'Microsoft Defender reported a threat in osh-stream.exe.'
+          }
 
       - name: Build and test MSI installer
         run: |
@@ -105,7 +116,8 @@ jobs:
           $zip = "release\osh-stream-$ver-portable-windows-x64.zip"
           $msi = "release\osh-stream-$ver-windows-x64.msi"
           Compress-Archive -Path 'dist\osh-stream.exe','dist\LICENSE','dist\THIRD-PARTY-LICENSES.html' -DestinationPath $zip -Force
-          $sums = foreach ($file in @($msi, $zip)) {
+          $exe = 'dist\osh-stream.exe'
+          $sums = foreach ($file in @($exe, $msi, $zip)) {
             $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $(Split-Path $file -Leaf)"
           }
@@ -118,6 +130,7 @@ jobs:
         run: |
           $tag = '${{ steps.meta.outputs.tag }}'
           $ver = '${{ steps.meta.outputs.version }}'
+          $exe = 'dist\osh-stream.exe'
           $msi = "release\osh-stream-$ver-windows-x64.msi"
           $zip = "release\osh-stream-$ver-portable-windows-x64.zip"
           $sums = 'release\SHA256SUMS.txt'
@@ -125,9 +138,10 @@ jobs:
           $notes = @"
           ## Osh Stream $tag
 
-          Osh Stream - Screen Recorder & Livestream Studio by SVHYPER - X (Windows x64).
+          Osh Stream - Screen Recorder & Livestream Studio for Windows x64.
 
           ### Downloads
+          - **Executable (quick test):** ``osh-stream.exe`` — download and run directly on Windows 10/11 x64.
           - **Installer (recommended):** ``osh-stream-$ver-windows-x64.msi`` — installs per-user without administrator rights and adds Start Menu shortcut (optional Desktop shortcut).
           - **Portable:** ``osh-stream-$ver-portable-windows-x64.zip`` — extract anywhere and run ``osh-stream.exe``.
 
@@ -143,8 +157,8 @@ jobs:
           $exists = ($LASTEXITCODE -eq 0)
           $PSNativeCommandUseErrorActionPreference = $true
           if ($exists) {
-            gh release upload $tag $msi $zip $sums --clobber
+            gh release upload $tag $exe $msi $zip $sums --clobber
             gh release edit $tag --title "Osh Stream $tag" --notes-file $notesFile
           } else {
-            gh release create $tag $msi $zip $sums --title "Osh Stream $tag" --notes-file $notesFile
+             gh release create $tag $exe $msi $zip $sums --title "Osh Stream $tag" --notes-file $notesFile
           }

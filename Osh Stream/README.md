@@ -71,6 +71,10 @@ The application is designed to stay small and responsive: frames are kept on the
 
 Download the latest Windows release from the [Releases](https://github.com/Nabilnaufal/osh-stream/releases) page.
 
+### Quick test with the executable
+
+For the simplest Windows test, download **`osh-stream.exe`** directly from the release assets and run it on Windows 10/11 x64. The executable is portable and does not require installation. Releases include SHA-256 checksums and are scanned with Microsoft Defender in the release workflow before publishing.
+
 ### Installer
 
 Run the `osh-stream-*-windows-x64.msi` installer. It installs per-user without administrator rights and creates a Start Menu shortcut. A Desktop shortcut can be selected during installation.
@@ -130,8 +134,8 @@ cargo clippy --locked --all-targets -- -D warnings
 ```powershell
 .\installer\build.ps1 `
   -BinDir .\target\release `
-  -Out .\release\osh-stream-1.1.0-windows-x64.msi `
-  -Version 1.1.0
+  -Out .\release\osh-stream-1.1.2-windows-x64.msi `
+  -Version 1.1.2
 ```
 
 The icon is read from `assets/icon.png`. `build.rs` generates the Windows `.ico`, executable icon, tray icon, and installer icon from that source file during the build.
@@ -142,10 +146,10 @@ Create and push a version tag from the `main` branch:
 
 ```powershell
 git add .
-git commit -m "Rebrand project as Osh Stream"
+git commit -m "Prepare Osh Stream release"
 git push origin main
-git tag v1.1.1
-git push origin v1.1.1
+git tag v1.1.2
+git push origin v1.1.2
 ```
 
 The release workflow builds the Windows executable and MSI, creates the portable ZIP, generates SHA-256 checksums, and publishes the GitHub Release.
@@ -170,7 +174,7 @@ The release workflow builds the Windows executable and MSI, creates the portable
 
 ## License
 
-Developed by **SVHYPER - X** and released under the [MIT License](LICENSE).
+Developed by **Nabil** and released under the [MIT License](LICENSE).
 
 Third-party dependency licenses can be generated with:
 

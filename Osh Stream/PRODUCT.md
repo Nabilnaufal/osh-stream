@@ -16,7 +16,7 @@ Aplikasi desktop native (Windows dan Linux) dibangun dengan Rust + `eframe`/`egu
 
 ## Product Purpose
 
-Osh Stream adalah studio rekam & siaran langsung native Rust yang kecil (satu `.exe` di Windows) yang dikembangkan oleh SVHYPER - X untuk merekam dan siaran langsung dengan beban CPU/RAM serendah mungkin, dilengkapi multi-scene berbasis compositor D3D11, RTMP & multistream, TikTok LIVE, Browser Source, DSP audio & multi-track, HEVC/AV1, Profil, Phone Mirroring, dan Font Browser.
+Osh Stream adalah studio rekam & siaran langsung native Rust yang kecil (satu `.exe` di Windows) untuk merekam dan siaran langsung dengan beban CPU/RAM serendah mungkin, dilengkapi multi-scene berbasis compositor D3D11, RTMP & multistream, TikTok LIVE, Browser Source, DSP audio & multi-track, HEVC/AV1, Profil, Phone Mirroring, dan Font Browser.
 
 Sukses berarti: pengguna OBS bisa mulai siaran dalam hitungan menit tanpa tutorial, status siaran terbaca dalam sekali lirik, dan aplikasi tetap ringan saat siaran berjalan.
 
@@ -40,7 +40,7 @@ Sama-sama "OBS-like", tetapi jauh lebih kecil dan hemat sumber daya: tidak ada b
 
 ## Brand Commitments
 
-- Nama produk: **Osh Stream** (`osh-stream`), dikembangkan oleh **SVHYPER - X**. Logo resmi: `assets/icon.png`. Proyek independen, tidak berafiliasi dengan OBS Project; jangan pakai logo, nama tema ("Yami"), atau aset OBS sebagai identitas.
+- Nama produk: **Osh Stream** (`osh-stream`). Logo resmi: `assets/icon.png`. Proyek independen, tidak berafiliasi dengan OBS Project; jangan pakai logo, nama tema ("Yami"), atau aset OBS sebagai identitas.
 - Familiar seperti OBS dalam tata letak dan istilah; berbeda dalam identitas visual.
 - Merah dikhususkan untuk status LIVE/REC dan clipping (kesepakatan pengguna).
 

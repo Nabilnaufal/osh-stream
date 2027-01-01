@@ -1,10 +1,10 @@
 [package]
 name = "osh-stream"
-version = "1.1.0"
+version = "1.1.2"
 edition = "2024"
 rust-version = "1.95"
-authors = ["SVHYPER - X"]
-description = "Osh Stream - Screen Recorder & Livestream Studio by SVHYPER - X"
+authors = ["Nabil"]
+description = "Osh Stream - Screen Recorder & Livestream Studio"
 license = "MIT"
 
 [dependencies]

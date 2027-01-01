@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Osh Stream (by SVHYPER - X) are listed here. The format follows
+All notable changes to Osh Stream are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
@@ -108,7 +108,7 @@ MIT executable.
 
 ## [1.0.0] - 2026-12-14
 
-First standalone release of **Osh Stream** by **SVHYPER - X**.
+First standalone release of **Osh Stream**.
 
 ### Added
 

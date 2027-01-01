@@ -42,7 +42,16 @@ It is built with Rust and designed to stay responsive: frames remain on the GPU 
 
 ## Download
 
-Download the latest Windows installer or portable ZIP from [GitHub Releases](https://github.com/Nabilnaufal/osh-stream/releases).
+Download `osh-stream.exe` for the quickest test, or use the Windows installer/portable ZIP, from [GitHub Releases](https://github.com/Nabilnaufal/osh-stream/releases).
+
+### Quick test on Windows
+
+1. Open the latest release.
+2. Download **`osh-stream.exe`**.
+3. On Windows 10/11 x64, right-click the file, open **Properties**, and confirm the digital/download information if Windows shows it.
+4. Run the executable. No installation is required for this test.
+
+Each release includes SHA-256 checksums. The release workflow also scans the executable with Microsoft Defender before publishing it.
 
 Read the complete setup, build, release, and feature documentation in [`Osh Stream/README.md`](Osh%20Stream/README.md).
 
@@ -65,4 +74,4 @@ Existing settings and login data remain in `%APPDATA%\screen-x\`. That legacy fo
 
 ## License
 
-Developed by **SVHYPER - X** and released under the [MIT License](Osh%20Stream/LICENSE).
+Developed by **Nabil** and released under the [MIT License](Osh%20Stream/LICENSE).
