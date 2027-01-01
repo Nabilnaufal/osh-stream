@@ -30,8 +30,8 @@ jobs:
           persist-credentials: false
       - name: Install Rust
         run: |
-           rustup toolchain install 1.95.0 --profile minimal --component clippy
-           rustup default 1.95.0
+          rustup toolchain install 1.95.0 --profile minimal --component clippy
+          rustup default 1.95.0
           rustc -V
       - uses: Swatinem/rust-cache@v2
       - name: Test
