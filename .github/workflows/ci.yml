@@ -35,7 +35,14 @@ jobs:
           rustc -V
       - uses: Swatinem/rust-cache@v2
       - name: Test
-        run: cargo test --locked
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
+          & cargo test --locked -- --nocapture 2>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            Get-Content $log | Select-Object -Last 100 | ForEach-Object { Write-Output "::error title=cargo test output::$($_)" }
+          }
+          exit $code
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Release build
