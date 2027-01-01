@@ -32,7 +32,7 @@ use eframe::egui::{
 };
 
 use crate::audio::{self, Device, Input, InputKind, METER_FLOOR, Mixer};
-use crate::camera::{self, Camera, CameraConfig, CameraDevice, CameraFrame, PixelRect, Place};
+use crate::camera::{self, Camera, CameraConfig, CameraDevice, CameraFrame, Place};
 use crate::capture::{self, EncodingProfile, RecordConfig, Session, SessionOptions, Source, SourceId, VideoChoice};
 use crate::platform::encoder::{Encoder, PendingFile};
 use crate::config::{Config, HOTKEY_ACTIONS, Hotkeys, MAX_VOLUME, Quality, RateControl, Region, Resolution, SECONDS_MOVE_UP, StreamConfig, StreamService, VideoCodec, WindowPlace};
@@ -69,7 +69,7 @@ enum Action {
 }
 
 /// What each action with hotkeys is, in the order of `Hotkeys::slots`: its name, what it does,
-/// and the ids of its first and second combination (the Linux desktop keeps shortcuts by id).
+/// and the ids of its first and second combination.
 fn hotkey_actions() -> [(&'static str, Action, [&'static str; 2]); HOTKEY_ACTIONS] {
     [
         (tr!("Iniciar / Detener Grabación", "Start / Stop Recording"), Action::ToggleRecording, ["record", "record-2"]),
@@ -165,7 +165,6 @@ enum RecState {
 struct Recording;
 
 /// Updating this copy with the new release's installer (Windows, installed copies only).
-#[cfg_attr(not(windows), allow(dead_code))]
 enum Updating {
     No,
     /// The installer is being downloaded and checked; then Osh Stream closes to run it.
@@ -241,30 +240,6 @@ struct SettingsDialog {
 /// with its settings, else the recording's own if one is set.
 fn recording_bitrate(config: &Config, stream_settings: bool) -> Option<u32> {
     if stream_settings { Some(config.stream.video_bitrate_kbps * 1000) } else { config.recording_bitrate_kbps.map(|k| k * 1000) }
-}
-
-/// The webcam overlay being dragged on the preview.
-struct CameraDrag {
-    /// Where it was when the drag started (pixels of the recorded area).
-    from: PixelRect,
-    /// By its corner: resizing it rather than moving it.
-    resize: bool,
-    /// How far the pointer has gone, in points.
-    moved: egui::Vec2,
-}
-
-impl CameraDrag {
-    /// Where the overlay goes for the pointer `moved` that far (pixels) on an `area`-sized picture.
-    fn place(&self, area: (u32, u32), moved: egui::Vec2) -> Place {
-        let (x, y, w, h) = (self.from.0 as f32, self.from.1 as f32, self.from.2 as f32, self.from.3 as f32);
-        if self.resize {
-            // The corner follows the pointer, the camera keeping its aspect and its top left.
-            let width = (w + (moved.x + moved.y * w / h) / 2.0).max(1.0);
-            Place::at(area, (x, y), (width, width * h / w))
-        } else {
-            Place::at(area, (x + moved.x, y + moved.y), (w, h))
-        }
-    }
 }
 
 /// Process CPU usage as a share of all cores, like the OBS status bar.
@@ -401,8 +376,6 @@ pub struct App {
     /// Whether the last pass made no preview pictures (window hidden or preview disabled).
     preview_was_off: bool,
     region_drag: Option<(egui::Pos2, egui::Pos2)>,
-    /// The webcam overlay being dragged on the preview (see `CameraDrag`).
-    camera_drag: Option<CameraDrag>,
     status: Option<Status>,
     settings: Option<SettingsDialog>,
     cpu: CpuMeter,
@@ -539,7 +512,6 @@ impl App {
             picking_region: false,
             preview_was_off: false,
             region_drag: None,
-            camera_drag: None,
             status: font_warning.map(|text| Status { text, file: None, error: true, recording: false }),
             settings: None,
             cpu: CpuMeter { last: None, percent: 0.0 },
@@ -592,7 +564,6 @@ impl App {
         // An installer downloaded by the last update has been run by now.
         #[cfg(windows)]
         let _ = std::fs::remove_file(update::installer_path());
-        // The Flatpak has no network access, for privacy; Linux users follow the Releases page.
         if cfg!(windows) && app.config.check_updates {
             app.check_for_updates(&cc.egui_ctx, false);
         }
@@ -1589,8 +1560,7 @@ impl App {
     /// is not where it should open again; maximized, its size and place are the ones from before.
     fn track_window_place(&mut self, ctx: &egui::Context) {
         let zoom = ctx.zoom_factor();
-        // The size from the area egui draws in, known everywhere: the window's own rectangles
-        // need its position, which Wayland does not tell.
+        // The size from the area egui draws in, known everywhere.
         let (minimized, maximized, fullscreen, outer, size, scale) = ctx.input(|i| {
             let v = i.viewport();
             (v.minimized, v.maximized, v.fullscreen, v.outer_rect, i.viewport_rect().size(), v.native_pixels_per_point)
@@ -1605,7 +1575,7 @@ impl App {
             place.size = [size.x * zoom, size.y * zoom];
             // egui's points are the desktop's pixels divided by the screen's scale and the zoom.
             let pixels = outer.zip(scale).map(|(outer, scale)| outer.min * scale * zoom);
-            place.position = if cfg!(windows) { pixels.map(|p| [p.x.round() as i32, p.y.round() as i32]) } else { None };
+            place.position = pixels.map(|p| [p.x.round() as i32, p.y.round() as i32]);
         }
         self.window_place = Some(place);
     }
@@ -1643,51 +1613,14 @@ impl App {
         if let Some(problem) = self.output_dir_problem() {
             return self.set_status(problem, None, true);
         }
-        #[cfg_attr(windows, allow(unused_mut))]
-        let (mut width, mut height, mut rgba) = match session.snapshot() {
+        let (width, height, rgba) = match session.snapshot() {
             Ok(image) => image,
             Err(e) => return self.set_status(tr!("No se pudo hacer la captura: {}", "Could not take the screenshot: {}", e), None, true),
         };
         // The canvas as recorded: every layer drawn, at the canvas size.
-        #[cfg(windows)]
-        return self.save_screenshot(ctx, width, height, rgba);
-        #[cfg(not(windows))]
-        let area = match capture::recorded_area(self.config.region, (width, height)) {
-            Ok(area) => area,
-            Err(e) => return self.set_status(tr!("No se pudo hacer la captura: {}", "Could not take the screenshot: {}", e), None, true),
-        };
-        #[cfg(not(windows))]
-        if let Some(region) = area {
-            rgba = capture::crop_rgba(&rgba, width, region);
-            (width, height) = (region.width, region.height);
-        }
-        // Stretch to 16:9 records the source stretched to the frame, so the screenshot
-        // shows that too, with the webcam placed as in the recording. The recording is
-        // even-sized, so an odd-sized source loses its last row or column by cropping:
-        // crop the snapshot to the recorded size first, or the resize would resample
-        // the whole picture and blur it.
-        #[cfg(not(windows))]
-        if self.stretch_applies(Some(session), Some((width, height))) {
-            let even = (width & !1, height & !1);
-            if (width, height) != even {
-                rgba = capture::crop_rgba(&rgba, width, Region { x: 0, y: 0, width: even.0, height: even.1 });
-                (width, height) = even;
-            }
-            let frame = crate::config::canvas_size(true, (width, height));
-            if frame != (width, height) {
-                rgba = camera::resize(&rgba, (width, height), frame);
-                (width, height) = frame;
-            }
-        }
-        #[cfg(not(windows))]
-        if let (Some(place), Some(camera)) = (self.overlay(), self.camera.as_ref())
-            && let Some(frame) = camera.shared.latest.lock().unwrap().clone()
-        {
-            paste_camera(&mut rgba, width, height, &frame, place);
-        }
-        #[cfg(not(windows))]
         self.save_screenshot(ctx, width, height, rgba);
     }
+
 
     /// Writes the picture as a PNG in the recordings folder. PNG encoding of a large frame takes
     /// a moment, so it happens on another thread; exit waits for it, or the file would be left
@@ -1800,8 +1733,6 @@ impl App {
                 Ok(msi) => {
                     #[cfg(windows)]
                     update::install_on_exit(msi);
-                    #[cfg(not(windows))]
-                    let _ = msi;
                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     Updating::No
                 }
@@ -2550,21 +2481,6 @@ impl App {
         }
     }
 
-    /// Whether Stretch to 16:9 applies to a frame of `size` from `session`: the checkbox is
-    /// on, no region is set or being picked, and, while recording, the frame is the size the
-    /// recording was set up for. The preview and the screenshot use the same check, as the
-    /// recording does, except on Linux with a GPU, where a resized window stays stretched.
-    fn stretch_applies(&self, session: Option<&Session>, size: Option<(u32, u32)>) -> bool {
-        // On Windows the canvas is stretched already: the preview shows it as it is.
-        cfg!(not(windows))
-            && self.config.stretch_16_9
-            && self.config.region.is_none()
-            && !self.picking_region
-            && session.and_then(Session::recorded_area).is_none_or(|area| {
-                size.is_some_and(|s| (s.0 & !1, s.1 & !1) == area)
-            })
-    }
-
     /// Paints the embedded manga wallpaper (aspect-fill cover) and a dark readability tint
     /// exclusively behind the upper preview area, strictly clipped to `rect`.
     fn paint_preview_wallpaper(&mut self, ui: &egui::Ui, rect: Rect) {
@@ -2594,9 +2510,13 @@ impl App {
             // region is pixel-exact and keeps the source shape, and one being picked is drawn
             // on the source as it is, so the picked region is in source pixels. While
             // recording, the stretch applies only while the frame is the size the recording
-            // was set up for, as the recording does: a window resized during the recording
-            // is shown as without Stretch (on Linux with a GPU the recording keeps stretching).
-            let stretch = self.stretch_applies(session, source);
+            // was set up for, as the recording does.
+            let stretch = self.config.stretch_16_9
+                && self.config.region.is_none()
+                && !self.picking_region
+                && session.and_then(Session::recorded_area).is_none_or(|area| {
+                    source.is_some_and(|s| (s.0 & !1, s.1 & !1) == area)
+                });
             (source, stretch)
         };
         let preview_source = if stretch {
@@ -2626,10 +2546,7 @@ impl App {
         let painter = ui.painter_at(rect);
         let picture = self.texture.as_ref().map(|t| t.resolution());
         // Room around the canvas for the handles of a layer on its edge: half of each is outside.
-        #[cfg(windows)]
         let room = rect.shrink(PREVIEW_PADDING.min(rect.width().min(rect.height()) / 8.0));
-        #[cfg(not(windows))]
-        let room = rect;
         let (canvas, _) = preview_canvas(room, ui.ctx().pixels_per_point(), preview_source, picture);
         // The capture thread makes the preview from the raw frame, so ask for the width the
         // source is drawn at, not the stretched width: for a narrow source the stretched
@@ -2666,7 +2583,6 @@ impl App {
         let Some(source) = source.filter(|_| self.texture.is_some()) else { return };
         // The canvas shows every layer, the region cut out already: the layers can be picked,
         // moved and resized on it.
-        #[cfg(windows)]
         {
             if self.picking_region {
                 self.pick_region(ui, &response, &painter, canvas, source);
@@ -2674,77 +2590,6 @@ impl App {
                 self.scene_preview(ui, &response, &painter, canvas, source);
             }
         }
-        #[cfg(not(windows))]
-        let area = self.config.region.and_then(|r| r.fit(source));
-        // The frame the recording is on: the region, or the whole source stretched to 16:9.
-        #[cfg(not(windows))]
-        let frame = preview_source.unwrap_or(source);
-        #[cfg(not(windows))]
-        let camera = self.overlay().zip(self.camera_texture.as_ref().map(|t| (t.id(), t.resolution())));
-        #[cfg(not(windows))]
-        if let Some((place, (texture, size))) = camera
-            && !self.picking_region
-        {
-            // The overlay sits in the recorded area, at the recording's size: the region, or
-            // the whole frame. Placed on the source, the stretch would squash it and move it,
-            // while the recording places it on the frame.
-            let area = area.unwrap_or(Region { x: 0, y: 0, width: frame.0, height: frame.1 });
-            let at = camera::overlay_rect((area.width, area.height), (size[0] as u32, size[1] as u32), place);
-            let rect = region_rect(Region { x: area.x + at.0, y: area.y + at.1, width: at.2, height: at.3 }, canvas, frame);
-            painter.image(texture, rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
-            self.move_camera(ui, &painter, rect, at, (area.width, area.height), frame.0 as f32 / canvas.width());
-        }
-        #[cfg(not(windows))]
-        if self.picking_region {
-            self.pick_region(ui, &response, &painter, canvas, source);
-        } else if let Some(region) = self.config.region.and_then(|r| r.fit(source)) {
-            outline_region(&painter, canvas, region_rect(region, canvas, source));
-        }
-    }
-
-    /// Drag the webcam on the preview to move it, or its corner to resize it. `at` is where it is
-    /// on the recorded `area` (pixels), drawn at `rect`; `scale` is pixels per point. (On Windows
-    /// the webcam is a layer like the others: see `scene_preview`.)
-    #[cfg_attr(windows, allow(dead_code))]
-    fn move_camera(&mut self, ui: &egui::Ui, painter: &egui::Painter, rect: Rect, at: PixelRect, area: (u32, u32), scale: f32) {
-        let id = ui.scope_id().with("camera overlay");
-        let body = ui.interact(rect, id, Sense::drag());
-        let handle = Rect::from_center_size(rect.max, vec2(12.0, 12.0));
-        let corner = ui.interact(handle, id.with("corner"), Sense::drag());
-        let resizing = corner.hovered() || corner.dragged();
-        if body.drag_started() || corner.drag_started() {
-            self.camera_drag = Some(CameraDrag { from: at, resize: corner.drag_started(), moved: egui::Vec2::ZERO });
-        }
-        let mut moved_to = None;
-        if let Some(drag) = &mut self.camera_drag {
-            drag.moved += body.drag_delta() + corner.drag_delta();
-            let place = drag.place(area, drag.moved * scale);
-            if let Some(camera) = &mut self.config.camera {
-                camera.place = place;
-                moved_to = Some(place);
-            }
-            if body.drag_stopped() || corner.drag_stopped() || !(body.dragged() || corner.dragged()) {
-                self.camera_drag = None;
-            }
-        }
-        // While recording or with the replay buffer on, the webcam moves there too.
-        if let Some(place) = moved_to
-            && let Some(session) = self.active_session()
-        {
-            session.set_webcam_place(place);
-        }
-        if resizing || self.camera_drag.as_ref().is_some_and(|d| d.resize) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeNwSe);
-        } else if body.dragged() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if body.hovered() {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
-        }
-        if body.hovered() || resizing || self.camera_drag.is_some() {
-            painter.rect_stroke(rect, 0.0, Stroke::new(1.5, ACCENT_BRIGHT), egui::StrokeKind::Inside);
-            painter.rect_filled(handle.shrink(2.0), 1.0, ACCENT_BRIGHT);
-        }
-        body.on_hover_text(tr!("Arrastra para mover la cámara; arrastra su esquina para cambiar el tamaño", "Drag to move the camera; drag its corner to resize it"));
     }
 
     /// Drag on the preview to choose the region to record; Escape cancels.
@@ -3345,7 +3190,6 @@ impl App {
             self.config.skipped_version = Some(release.version.clone());
             let _ = self.config.save();
         }
-        #[cfg(windows)]
         if let Some(installer) = start {
             let (tx, rx) = mpsc::channel();
             let ctx = ctx.clone();
@@ -3355,8 +3199,6 @@ impl App {
             });
             self.updating = Updating::Downloading(rx);
         }
-        #[cfg(not(windows))]
-        let _ = start;
         // While downloading, Escape or a click outside does not close it: it closes Osh Stream.
         if response.should_close() && !downloading {
             self.update_dialog = false;
@@ -3364,15 +3206,12 @@ impl App {
     }
 }
 
-/// Opens a web page in the default browser (only the update check, on Windows, has any).
+/// Opens a web page in the default browser.
 fn open_url(url: &str) {
     if url.is_empty() {
         return;
     }
-    #[cfg(windows)]
     crate::platform::sys::open_url(url);
-    #[cfg(not(windows))]
-    let _ = url;
 }
 
 fn file_dialog(frame: &eframe::Frame) -> rfd::FileDialog {
@@ -3440,16 +3279,12 @@ fn settings_page(
                     ui.checkbox(&mut c.auto_start_replay_on_launch, tr!("Iniciar el búfer de repetición al abrir", "Start the replay buffer at launch"));
                 });
                 ui.end_row();
-                // Neither applies on Linux: the Flatpak has no network access, and Wayland
-                // cannot keep a window out of screen captures.
-                if cfg!(windows) {
-                    ui.label(tr!("Actualizaciones", "Updates"));
-                    ui.checkbox(&mut c.check_updates, tr!("Buscar versiones nuevas al iniciar", "Check for new versions at startup"));
-                    ui.end_row();
-                    ui.label(tr!("Captura", "Capture"));
-                    ui.checkbox(&mut c.hide_from_capture, tr!("Ocultar Osh Stream de la captura de pantalla", "Hide Osh Stream from screen capture"));
-                    ui.end_row();
-                }
+                ui.label(tr!("Actualizaciones", "Updates"));
+                ui.checkbox(&mut c.check_updates, tr!("Buscar versiones nuevas al iniciar", "Check for new versions at startup"));
+                ui.end_row();
+                ui.label(tr!("Captura", "Capture"));
+                ui.checkbox(&mut c.hide_from_capture, tr!("Ocultar Osh Stream de la captura de pantalla", "Hide Osh Stream from screen capture"));
+                ui.end_row();
             });
         }
         SettingsPage::Stream => {
@@ -3565,8 +3400,7 @@ fn settings_page(
                 ui.horizontal(|ui| {
                     let shown = crate::platform::sys::display_path(&c.output_dir);
                     let mut path = shown.display().to_string();
-                    // A folder granted through the folder picker (in the Linux sandbox) shows
-                    // where it really is, which cannot be typed back in: only Browse changes it.
+                    // A folder granted through the folder picker can show a different display path.
                     let editable = shown == c.output_dir;
                     let browse = tr!("Examinar", "Browse");
                     let width = fit(ui, 290.0, button_width(ui, browse));
@@ -3719,15 +3553,6 @@ fn settings_page(
             c.hotkeys.scenes = scene_keys;
             ui.add_space(6.0);
             ui.label(RichText::new(tr!("Funcionan aunque Osh Stream esté minimizado o en segundo plano.", "They work even when Osh Stream is minimized or in the background.")).small().color(TEXT_SECONDARY));
-            #[cfg(target_os = "linux")]
-            ui.label(
-                RichText::new(tr!(
-                    "El escritorio guarda los atajos: Osh Stream le propone estos, y se pueden cambiar en la configuración del sistema.",
-                    "The desktop keeps the shortcuts: Osh Stream proposes these, and they can be changed in the system settings."
-                ))
-                .small()
-                .color(TEXT_SECONDARY),
-            );
         }
     }
 }
@@ -3943,7 +3768,7 @@ impl CpuMeter {
 }
 
 /// Whether the window is not shown, so the capture need not make preview pictures. Windows says
-/// when the window is minimized (`visible`); Wayland never does, but there the compositor stops
+/// when the window is minimized (`visible`); the compositor may stop
 /// asking for frames, so the window is not drawn. A shown window draws at least once a second
 /// (`repaint_interval`).
 fn preview_hidden(visible: Option<bool>, since_drawn: Duration) -> bool {
@@ -4722,8 +4547,7 @@ fn rate_label(cbr: bool) -> &'static str {
     if cbr { "CBR" } else { "VBR" }
 }
 
-/// A short name for the status bar from the encoder's full name (a Media Foundation transform's
-/// or a GStreamer element's).
+/// A short name for the status bar from the encoder's full name.
 fn encoder_badge(name: &str) -> String {
     let n = name.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| n.contains(w));
@@ -4888,7 +4712,6 @@ mod tests {
             picking_region: false,
             preview_was_off: false,
             region_drag: None,
-            camera_drag: None,
             status: None,
             settings: None,
             cpu: CpuMeter { last: None, percent: 0.0 },
@@ -5089,20 +4912,6 @@ mod tests {
         assert!(restart_on_ok(false, true, false), "an input that failed is tried again");
         assert!(restart_on_ok(true, false, false));
         assert!(!restart_on_ok(false, false, false));
-    }
-
-    #[test]
-    fn dragging_the_webcam_moves_or_resizes_it() {
-        let area = (1920, 1080);
-        let from = camera::overlay_rect(area, (640, 480), Place::default());
-        // Moved 600 pixels left and 300 up, the size kept.
-        let drag = CameraDrag { from, resize: false, moved: egui::Vec2::ZERO };
-        let moved = camera::overlay_rect(area, (640, 480), drag.place(area, egui::vec2(-600.0, -300.0)));
-        assert_eq!((moved.0, moved.1, moved.2, moved.3), (from.0 - 600, from.1 - 300, from.2, from.3));
-        // By its corner, 192 pixels wider: the top left stays, the aspect too.
-        let drag = CameraDrag { from: (100, 100, 576, 432), resize: true, moved: egui::Vec2::ZERO };
-        let resized = camera::overlay_rect(area, (640, 480), drag.place(area, egui::vec2(192.0, 144.0)));
-        assert_eq!(resized, (100, 100, 768, 576));
     }
 
     #[test]
@@ -5464,7 +5273,7 @@ mod tests {
         let mut app = test_app();
         let ctx = egui::Context::default();
         // A 1.5 screen scale: egui's points are the desktop's pixels / 1.5.
-        // `outer` is None where the desktop does not tell where the window is (Wayland).
+        // `outer` may be None when the desktop does not expose the window position.
         let pass = |app: &mut App, minimized: bool, maximized: bool, outer: Option<Rect>, inner: Rect| {
             let info = egui::ViewportInfo {
                 native_pixels_per_point: Some(1.5),
@@ -6049,7 +5858,7 @@ mod tests {
         settings_pass(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: ctrl_alt }]);
         let hotkeys = &app.settings.as_ref().unwrap().draft.hotkeys;
         assert_eq!((hotkeys.second.record.as_deref(), hotkeys.pause.as_deref()), (Some("Ctrl+Alt+P"), None));
-        // The first cleared: the second moves up (not on Linux, see `SECONDS_MOVE_UP`).
+        // The first cleared: the second moves up.
         app.settings.as_mut().unwrap().draft.hotkeys.record = None;
         settings_pass(&ctx, &mut app, Vec::new());
         let hotkeys = &app.settings.as_ref().unwrap().draft.hotkeys;
@@ -6303,9 +6112,9 @@ mod tests {
     fn no_preview_pictures_for_a_window_that_is_not_shown() {
         let just = Duration::from_millis(200);
         assert!(!preview_hidden(Some(true), just));
-        assert!(!preview_hidden(None, just), "Wayland: drawn recently, so shown");
+        assert!(!preview_hidden(None, just), "drawn recently, so shown");
         assert!(preview_hidden(Some(false), just), "minimized");
-        assert!(preview_hidden(None, Duration::from_secs(4)), "Wayland: no frames asked for");
+        assert!(preview_hidden(None, Duration::from_secs(4)), "no frames asked for");
         assert!(!preview_hidden(None, Duration::from_millis(1500)), "an idle window draws once a second");
     }
 

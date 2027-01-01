@@ -251,7 +251,7 @@ impl Builder {
         let last = align.len().saturating_sub(1);
         for (i, &ay) in align.iter().enumerate() {
             for (j, &ax) in align.iter().enumerate() {
-                let corner = (i == 0 && j == 0) || (i == 0 && j == last) || (i == last && j == 0);
+                let corner = (j == last || j == 0) && i == 0 || (i == last && j == 0);
                 if !corner {
                     self.alignment(ax, ay);
                 }

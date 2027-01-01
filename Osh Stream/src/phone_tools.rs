@@ -10,8 +10,6 @@
 //!
 //! The pure parts (parsers, command lines, checks) are in `phone.rs`, with their tests.
 
-#![cfg_attr(not(windows), allow(dead_code))]
-
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -492,11 +490,6 @@ fn unpack_scrcpy(zip: &[u8], staging: &Path, tools: &Path) -> Result<PathBuf, St
     }
     let _ = std::fs::remove_dir_all(&old);
     Ok(dest.join("scrcpy.exe"))
-}
-
-#[cfg(not(windows))]
-pub fn download_scrcpy(_stage: &dyn Fn(DownloadStage)) -> Result<PathBuf, String> {
-    Err("scrcpy's download is for Windows".into())
 }
 
 #[cfg(all(test, windows))]

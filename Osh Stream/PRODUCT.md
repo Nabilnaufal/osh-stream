@@ -6,7 +6,7 @@
 
 desktop
 
-Aplikasi desktop native (Windows dan Linux) dibangun dengan Rust + `eframe`/`egui 0.38` (renderer `glow`). Bukan web: alat HTML/CSS (detector, live mode, browser overlay) tidak berlaku.
+Aplikasi desktop native Windows dibangun dengan Rust + `eframe`/`egui 0.38` (renderer `glow`). Bukan web: alat HTML/CSS (detector, live mode, browser overlay) tidak berlaku.
 
 ## Users
 

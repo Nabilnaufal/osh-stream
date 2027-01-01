@@ -821,35 +821,27 @@ impl RtmpTransport {
             return Ok(Self::Tcp(tcp));
         }
 
-        #[cfg(windows)]
-        {
-            let cred = schannel::schannel_cred::SchannelCred::builder()
-                .acquire(schannel::schannel_cred::Direction::Outbound)
-                .map_err(|e| format!("TLS credentials failed: {e}"))?;
-            let mut builder = schannel::tls_stream::Builder::new();
-            builder.domain(&target.host);
-            let tls_stream = match builder.connect(cred, tcp) {
-                Ok(s) => s,
-                Err(schannel::tls_stream::HandshakeError::Interrupted(mut mid)) => loop {
-                    match mid.handshake() {
-                        Ok(s) => break s,
-                        Err(schannel::tls_stream::HandshakeError::Interrupted(next)) => mid = next,
-                        Err(schannel::tls_stream::HandshakeError::Failure(e)) => {
-                            return Err(format!("TLS handshake failed for {}: {e}", target.host));
-                        }
+        let cred = schannel::schannel_cred::SchannelCred::builder()
+            .acquire(schannel::schannel_cred::Direction::Outbound)
+            .map_err(|e| format!("TLS credentials failed: {e}"))?;
+        let mut builder = schannel::tls_stream::Builder::new();
+        builder.domain(&target.host);
+        let tls_stream = match builder.connect(cred, tcp) {
+            Ok(s) => s,
+            Err(schannel::tls_stream::HandshakeError::Interrupted(mut mid)) => loop {
+                match mid.handshake() {
+                    Ok(s) => break s,
+                    Err(schannel::tls_stream::HandshakeError::Interrupted(next)) => mid = next,
+                    Err(schannel::tls_stream::HandshakeError::Failure(e)) => {
+                        return Err(format!("TLS handshake failed for {}: {e}", target.host));
                     }
-                },
-                Err(schannel::tls_stream::HandshakeError::Failure(e)) => {
-                    return Err(format!("TLS handshake failed for {}: {e}", target.host));
                 }
-            };
-            Ok(Self::Tls(Box::new(tls_stream)))
-        }
-        #[cfg(not(windows))]
-        {
-            let _ = tcp;
-            Err("RTMPS is only supported on Windows in this build.".into())
-        }
+            },
+            Err(schannel::tls_stream::HandshakeError::Failure(e)) => {
+                return Err(format!("TLS handshake failed for {}: {e}", target.host));
+            }
+        };
+        Ok(Self::Tls(Box::new(tls_stream)))
     }
 }
 

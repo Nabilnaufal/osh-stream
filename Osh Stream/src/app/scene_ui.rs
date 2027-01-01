@@ -16,7 +16,7 @@ use crate::scene::{
     SCENE_HOTKEYS, Scene, SceneItem, TextAlign, TextItem, TextSource, Transform, TransitionKind, WebcamItem, capture_kind,
 };
 
-/// The global hotkey ids of the scenes' hotkeys (the Linux desktop keeps shortcuts by id).
+/// The global hotkey ids of the scenes' hotkeys.
 pub(super) const SCENE_HOTKEY_IDS: [&str; SCENE_HOTKEYS] = ["scene-1", "scene-2", "scene-3", "scene-4", "scene-5", "scene-6"];
 
 /// What the window keeps about scenes besides the settings.
@@ -304,24 +304,6 @@ impl App {
             }
             *camera.shared.sink.lock().unwrap() = Some(Box::new(move |frame: &CameraFrame| shared.push_camera(frame)));
         }
-        #[cfg(target_os = "linux")]
-        {
-            let Some(session) = self.active_session() else {
-                *camera.shared.sink.lock().unwrap() = None;
-                return;
-            };
-            let shared = session.shared.clone();
-            *camera.shared.sink.lock().unwrap() = Some(Box::new(move |frame: &CameraFrame| {
-                // Scale outside the encoder lock: audio and screen frames wait on it, and audio
-                // arriving late made the encoder emit black frames.
-                let size = (frame.width, frame.height);
-                let Some(rect) = shared.encoder.lock().unwrap().as_ref().and_then(|e| e.overlay_rect(size)) else { return };
-                let pixels = camera::resize(&frame.bgra, size, (rect.2, rect.3));
-                if let Some(enc) = shared.encoder.lock().unwrap().as_ref() {
-                    enc.push_overlay(rect, &pixels);
-                }
-            }));
-        }
     }
 
     /// Shows scene `n`: its screen is captured, its webcam started and its layers drawn, faded in
@@ -330,10 +312,6 @@ impl App {
     pub(super) fn switch_scene(&mut self, ctx: &egui::Context, n: usize) {
         if n >= self.config.scenes.len() || n == self.config.active_scene {
             return;
-        }
-        #[cfg(target_os = "linux")]
-        if self.is_session_active() {
-            return self.set_status(tr!("en Linux, la fuente no se puede cambiar mientras se graba", "on Linux, the source cannot be changed while recording"), None, true);
         }
         self.sync_legacy_into_scene();
         let before = (self.selected, self.config.cursor, self.config.camera.as_ref().map(|c| c.device.clone()));
@@ -584,8 +562,7 @@ impl App {
 
     pub(super) fn sources_dock(&mut self, ui: &mut egui::Ui) {
         let ctx = ui.ctx().clone();
-        // The portal's capture cannot change while it records.
-        let locked = cfg!(target_os = "linux") && self.is_session_active();
+        let locked = false;
         ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
             ui.add_enabled_ui(!locked, |ui| self.sources_toolbar(ui));
             ui.add_space(2.0);
@@ -737,20 +714,12 @@ impl App {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 3.0;
             let mut camera_choice = None;
-            #[cfg_attr(not(windows), allow(unused_mut))]
             let mut app_choice: Option<String> = None;
-            #[cfg_attr(not(windows), allow(unused_mut))]
             let mut new_layer = None;
             let mut browser_layer = false;
             let mut phone_layer = false;
             let add = tool_menu(ui, Tool::Plus, |ui| {
                 let mut chosen = None;
-                // The portal's dialog lets the user pick the screen or window.
-                #[cfg(target_os = "linux")]
-                if ui.button(tr!("Captura de pantalla o ventana…", "Screen or Window Capture…")).clicked() {
-                    capture::forget_choice();
-                    chosen = Some(SourceId::Portal);
-                }
                 #[cfg(windows)]
                 ui.menu_button(tr!("Captura de pantalla", "Display Capture"), |ui| {
                     for s in self.sources.iter().filter(|s| matches!(s.id, SourceId::Monitor(_))) {
@@ -1186,7 +1155,6 @@ impl App {
     /// what is dragged, not where the pointer is once it has moved far enough to be a drag.
     /// Locked ones stay where they are. `canvas` is where the canvas is drawn, `size` its size in
     /// pixels.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub(super) fn scene_preview(&mut self, ui: &egui::Ui, response: &egui::Response, painter: &egui::Painter, canvas: Rect, size: (u32, u32)) {
         if self.scene_ui.pushed.is_none() {
             self.scene_ui.drag = None;

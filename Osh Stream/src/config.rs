@@ -688,10 +688,8 @@ impl SecondHotkeys {
 /// How many actions have hotkeys.
 pub const HOTKEY_ACTIONS: usize = 8;
 
-/// Whether a second combination takes the place of a first one that was cleared. Not on Linux:
-/// the desktop keeps each shortcut's key under its id, the second one's under its own, so moved
-/// up it would be offered under the first one's id, which still has the key that was cleared.
-pub const SECONDS_MOVE_UP: bool = !cfg!(target_os = "linux");
+/// Whether a second combination takes the place of a first one that was cleared.
+pub const SECONDS_MOVE_UP: bool = true;
 
 /// `second` as read, or none if it cannot be read.
 fn second_or_none<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<SecondHotkeys, D::Error> {
@@ -719,7 +717,7 @@ impl Hotkeys {
 
     /// Moves each second combination whose first is unset into its place, so that an action
     /// never has only a second one: Settings does so as the first is cleared, but not while the
-    /// second waits for a key, and a hand edit can do it too. Not on Linux (`SECONDS_MOVE_UP`).
+    /// second waits for a key, and a hand edit can do it too.
     pub fn move_seconds_up(&mut self) {
         if !SECONDS_MOVE_UP {
             return;
@@ -1051,8 +1049,7 @@ pub struct PostUpscaleConfig {
 /// Where the main window was and how big when Osh Stream last closed.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowPlace {
-    /// Top-left corner of the window's frame on the desktop, in pixels. Only Windows places a
-    /// window itself; on Linux the desktop does.
+    /// Top-left corner of the window's frame on the desktop, in pixels.
     pub position: Option<[i32; 2]>,
     /// The size inside the frame, in points, when neither maximized nor minimized.
     pub size: [f32; 2],
@@ -1336,8 +1333,7 @@ fn portable(exe: &Path) -> Option<PathBuf> {
 }
 
 /// Where *Export Settings* first opens: the folder of a portable copy, where a `settings.json`
-/// makes it keep its settings there. `None` for an installed copy and on Linux (the Flatpak's
-/// folder is read-only), which leave it to the system.
+/// makes it keep its settings there. `None` for an installed copy, which leaves it to the system.
 pub fn export_folder() -> Option<PathBuf> {
     if cfg!(windows) && !crate::update::installed() {
         std::env::current_exe().ok()?.parent().map(Path::to_path_buf)
@@ -1651,7 +1647,7 @@ impl Config {
 const SEALED_PREFIX: &str = "dpapi:";
 
 /// `secret` as stored in the file: encrypted for this Windows user and marked, or as it is where
-/// there is no secret store (Linux) or Windows refuses.
+/// there is no secret store or Windows refuses.
 fn seal(secret: &str) -> String {
     if secret.is_empty() {
         return String::new();
@@ -2082,14 +2078,6 @@ mod tests {
         fs::create_dir_all(dir.join("nested")).unwrap();
         let path = dir.join("settings.json");
         let mut aliases = vec![dir.join("nested").join("..").join("settings.json")];
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(&dir, dir.join("alias")).unwrap();
-            aliases.push(dir.join("alias").join("settings.json"));
-            std::os::unix::fs::symlink(&path, dir.join("file-alias.json")).unwrap();
-            aliases.push(dir.join("file-alias.json"));
-        }
-        #[cfg(windows)]
         aliases.push(dir.join("SETTINGS.JSON"));
         for target in aliases {
             let mut config = Config { fps: 30, last_recording: Some(PathBuf::from("cut.mp4")), ..Config::default() };
@@ -2107,8 +2095,6 @@ mod tests {
             config.export_with_settings(&backup, Some(&path)).unwrap();
             assert!(Config::load_from(&backup).last_recording.is_none(), "a separate export still leaves recovery with this copy");
         }
-        #[cfg(unix)]
-        assert!(fs::symlink_metadata(dir.join("file-alias.json")).unwrap().file_type().is_symlink(), "a file alias is kept intact");
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2240,7 +2226,6 @@ mod tests {
         assert_eq!(back.hotkeys, c.hotkeys);
         assert_eq!(back.hotkeys.slots()[6], [&None, &Some("ControlLeft".to_owned())], "push-to-talk is the last action");
         // Only a second one (written by hand): it becomes the first when the file is read,
-        // except on Linux, where the desktop keeps it under the second one's id.
         let c = Config::parse(r#"{"hotkeys": {"record": null, "second": {"record": "F9"}}}"#).unwrap().within_range();
         let wanted = if SECONDS_MOVE_UP { (Some("F9"), None) } else { (None, Some("F9")) };
         assert_eq!((c.hotkeys.record.as_deref(), c.hotkeys.second.record.as_deref()), wanted);

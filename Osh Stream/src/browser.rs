@@ -100,7 +100,6 @@ pub fn css_script(css: &str) -> String {
 
 /// A page of the browser, as its DevTools `/json/list` lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub struct PageTarget {
     pub id: String,
     pub url: String,
@@ -114,7 +113,6 @@ const INTERNAL_PAGES: [&str; 8] = ["devtools://", "chrome-extension://", "extens
 /// The page to show the layer in, from `/json/list`: `previous` (the one shown so far) if it is
 /// still there, else a blank page, else any other page of the layer. Workers, iframes, background
 /// and extension pages, DevTools and the browser's own `edge://` pages are passed over.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn pick_page_target(list: &str, previous: Option<&str>) -> Option<PageTarget> {
     let targets: Vec<serde_json::Value> = serde_json::from_str(list).ok()?;
     let text = |t: &serde_json::Value, key: &str| t.get(key).and_then(serde_json::Value::as_str).unwrap_or_default().to_owned();
@@ -139,7 +137,6 @@ pub fn pick_page_target(list: &str, previous: Option<&str>) -> Option<PageTarget
 /// as in `{"code":-32000,"message":"Not attached to an active page"}`. Such a command is tried
 /// again, or the page attached again; other errors (`-32000` is also "Cannot navigate to invalid
 /// URL") are not.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_detached(error: &str) -> bool {
     const DETACHED: [&str; 6] = [
         "not attached to an active page",
@@ -155,7 +152,6 @@ pub fn is_detached(error: &str) -> bool {
 
 /// The browser's user agent without its headless mark (`HeadlessChrome/…`, `HeadlessEdg/…`),
 /// as the same browser in a window sends it; `None` if it has none.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn normal_user_agent(user_agent: &str) -> Option<String> {
     let user_agent = user_agent.trim();
     if !user_agent.contains("Headless") {
@@ -166,7 +162,6 @@ pub fn normal_user_agent(user_agent: &str) -> Option<String> {
 }
 
 /// Whether a DevTools event is a new document in the page itself, not in one of its frames.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_main_frame_navigation(event: &serde_json::Value) -> bool {
     event.get("method").and_then(serde_json::Value::as_str) == Some("Page.frameNavigated")
         && event.pointer("/params/frame").is_some_and(|frame| frame.get("parentId").is_none_or(serde_json::Value::is_null))
@@ -176,11 +171,9 @@ pub fn is_main_frame_navigation(event: &serde_json::Value) -> bool {
 /// `Page.captureScreenshot`. Chromium's `Page.startScreencast` can drop the final paint when an
 /// alert hides itself right after an animation; one settle snapshot guarantees the cleared frame
 /// reaches the canvas while costing nothing while the page stays idle.
-#[cfg_attr(not(windows), allow(dead_code))]
 const SETTLE_DELAY: Duration = Duration::from_millis(350);
 
 /// Pacing for `Page.screencastFrameAck` and the single settle snapshot after an animation stops.
-#[cfg_attr(not(windows), allow(dead_code))]
 struct ScreencastFlow {
     interval: Duration,
     last_ack: Option<Instant>,
@@ -192,7 +185,6 @@ struct ScreencastFlow {
     settle_id: Option<i64>,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl ScreencastFlow {
     fn new(fps: u32) -> Self {
         Self {
@@ -334,18 +326,6 @@ impl BrowserSources {
         ids.sort_unstable();
         ids
     }
-}
-
-/// Only Windows has the browser source for now.
-#[cfg(not(windows))]
-fn start(_id: u64, _item: BrowserItem, shared: Arc<Shared>, _ctx: eframe::egui::Context) {
-    shared.set_status(Status::Error(unavailable().to_owned()));
-}
-
-/// Why there is no browser source here.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn unavailable() -> &'static str {
-    tr!("La fuente de navegador por ahora solo está disponible en Windows.", "Browser Source is currently only available on Windows.")
 }
 
 #[cfg(windows)]

@@ -10,11 +10,9 @@ pub use crate::platform::hotkeys::GlobalHotkeys;
 pub const PUSH_TO_TALK: &str = "push-to-talk";
 pub const PUSH_TO_TALK_2: &str = "push-to-talk-2";
 
-/// A hotkey to register: a stable id (the Linux portal stores shortcuts by it; Windows tells
-/// push-to-talk by it), what it does, and the combination as text.
+/// A hotkey to register: a stable id, what it does, and the combination as text.
 pub struct Binding {
     pub id: &'static str,
-    // Only desktops that keep the shortcuts themselves (the Linux portal) use it.
     #[cfg_attr(windows, allow(dead_code))]
     pub description: String,
     pub text: String,

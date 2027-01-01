@@ -16,9 +16,7 @@ pub fn defragment(path: &Path) -> io::Result<()> {
 
 /// Converts a recording whose writing stopped partway (a crash, a power cut), keeping every whole
 /// fragment. Returns whether it was fragmented: a finished recording is already regular. Fails
-/// with `WouldBlock` while another osh-stream still writes it: on Linux it holds a lock on the file
-/// until then; on Windows the file cannot be opened without sharing it while it is open for
-/// writing elsewhere.
+/// with `WouldBlock` while another osh-stream still writes it.
 pub fn repair(path: &Path) -> io::Result<bool> {
     let mut options = OpenOptions::new();
     options.read(true).write(true);
@@ -373,8 +371,8 @@ fn read_fragment(moof: &[u8], start: u64, end: u64, tracks: &mut [Track]) -> io:
             at += if wide { 8 } else { 4 };
             Ok(Some(value))
         };
-        // Media Foundation gives every track's data position; GStreamer leaves it to the
-        // default: the `moof` for the first track, then where the previous track's data ended.
+        // Media Foundation gives every track's data position; the default writer leaves it to
+        // the `moof` for the first track, then where the previous track's data ended.
         let base = match field(flags & 0x1 != 0, true)? {
             Some(base) => base,
             None if flags & 0x2_0000 != 0 => start,
@@ -799,8 +797,8 @@ pub(crate) mod tests {
     enum Style {
         /// Media Foundation: each track gives the absolute position of its data (video first).
         Absolute,
-        /// GStreamer: no position; the first track's (audio's) data offset counts from the
-        /// `moof`, and the next track's data follows it.
+        /// No position: the first track's (audio's) data offset counts from the `moof`, and the
+        /// next track's data follows it.
         Default,
     }
 

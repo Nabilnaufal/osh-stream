@@ -550,25 +550,6 @@ pub fn list_system_fonts() -> Vec<String> {
     tidy_families(names)
 }
 
-/// Linux: GDI's private fonts do not exist; text layers are Windows-only. The families fontconfig
-/// lists, if it is there.
-#[cfg(not(windows))]
-pub fn register(_path: &Path) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-pub fn unregister(_path: &Path) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-pub fn list_system_fonts() -> Vec<String> {
-    let out = std::process::Command::new("fc-list").args([":", "family"]).output();
-    let names = out.ok().map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.split(',').next()).map(str::to_owned).collect()).unwrap_or_default();
-    tidy_families(names)
-}
-
 /// Sorted, each once, without vertical (`@`) and empty names.
 fn tidy_families(mut names: Vec<String>) -> Vec<String> {
     names.retain(|n| !n.trim().is_empty() && !n.starts_with('@'));

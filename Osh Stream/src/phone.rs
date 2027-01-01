@@ -18,8 +18,6 @@ use std::time::{Duration, Instant};
 use crate::audio::InputShared;
 use crate::overlay::Bitmap;
 use crate::rtmp_ingest::{self, AvcConfig, Ingest, RtmpIngestServer};
-#[cfg(not(windows))]
-use crate::rtmp_ingest::AacConfig;
 
 /// The default stream key: short to type; a random one is a click away (`random_key`).
 pub const DEFAULT_KEY: &str = "mirror";
@@ -48,7 +46,6 @@ pub struct LocalInterface {
 }
 
 /// The kind of an adapter, from its interface type (IANA ifType) and its description.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn classify(if_type: u32, description: &str) -> InterfaceKind {
     const ETHERNET: u32 = 6;
     const IEEE80211: u32 = 71;
@@ -89,11 +86,6 @@ fn adapters() -> Vec<LocalInterface> {
         .into_iter()
         .map(|(name, description, if_type, ip)| LocalInterface { kind: classify(if_type, &description), name, ip })
         .collect()
-}
-
-#[cfg(not(windows))]
-fn adapters() -> Vec<LocalInterface> {
-    Vec::new()
 }
 
 /// The local address of a UDP socket "connected" to a public address: no packet is sent.
@@ -143,13 +135,11 @@ pub fn random_key(len: usize) -> String {
 
 /// The colours a decoder's YUV means.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))]
 pub enum YuvMatrix {
     Bt601,
     Bt709,
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 impl YuvMatrix {
     /// The usual guess without a signal in the stream: HD and up is BT.709.
     pub fn for_size(width: u32, height: u32) -> Self {
@@ -169,7 +159,6 @@ pub struct Crop {
 /// NV12 (a Y plane, then interleaved U/V at half size) to RGBA, the `crop` of it. `stride` is
 /// the bytes per row of both planes (it may be more than the width); `uv` starts at the UV plane.
 /// `None` if the planes are too small for the crop.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn nv12_to_rgba(y_plane: &[u8], uv_plane: &[u8], stride: usize, crop: Crop, matrix: YuvMatrix, full_range: bool) -> Option<Vec<u8>> {
     let (w, h) = (crop.width as usize, crop.height as usize);
     let (x0, y0) = (crop.x as usize, crop.y as usize);
@@ -721,43 +710,6 @@ pub struct Pcm {
 
 #[cfg(windows)]
 use crate::platform::phone_decode::{AacDecoder, H264Decoder};
-
-/// Without Media Foundation there is nothing to decode with yet: the decoders are never made.
-#[cfg(not(windows))]
-#[allow(dead_code)]
-mod unavailable {
-    use super::*;
-
-    const WHY: &str = "Phone Mirroring decoding needs Windows (Media Foundation).";
-
-    pub struct H264Decoder {
-        pub oversize: Option<(u32, u32)>,
-    }
-
-    impl H264Decoder {
-        pub fn new() -> Result<Self, String> {
-            Err(WHY.into())
-        }
-
-        pub fn decode(&mut self, _annex_b: &[u8], _time: i64) -> Result<Vec<Bitmap>, String> {
-            Err(WHY.into())
-        }
-    }
-
-    pub struct AacDecoder;
-
-    impl AacDecoder {
-        pub fn new(_config: &AacConfig) -> Result<Self, String> {
-            Err(WHY.into())
-        }
-
-        pub fn decode(&mut self, _raw: &[u8]) -> Result<Option<Pcm>, String> {
-            Err(WHY.into())
-        }
-    }
-}
-#[cfg(not(windows))]
-use unavailable::{AacDecoder, H264Decoder};
 
 // ------------------------------------------------------------------ the receiver
 

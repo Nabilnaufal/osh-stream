@@ -213,8 +213,6 @@ impl CatalogJob {
                 }
             });
         }
-        #[cfg(not(windows))]
-        worker.emit(CatalogEvent::Failed("TikTok is available on Windows only.".to_owned()));
         Self { rx, cancel, child }
     }
 }
@@ -279,13 +277,6 @@ impl Job {
                 worker.ctx.request_repaint();
             });
         }
-        #[cfg(not(windows))]
-        {
-            let _ = &request;
-            worker.emit(Event::Failed(
-                "TikTok login is available on Windows only.".to_owned(),
-            ));
-        }
         Self { rx, cancel, child }
     }
 
@@ -340,10 +331,6 @@ impl EndJob {
                 worker.ctx.request_repaint();
             });
         }
-        #[cfg(not(windows))]
-        worker.emit(EndEvent::Failed(
-            "TikTok is available on Windows only.".to_owned(),
-        ));
         Self { rx, cancel, child }
     }
 

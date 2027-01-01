@@ -9,12 +9,10 @@ use std::path::PathBuf;
 pub struct Release {
     pub version: String,
     /// The release's installer, if it has one with a SHA-256.
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub installer: Option<Installer>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-#[cfg_attr(not(windows), allow(dead_code))] // the Flatpak has no network access
 pub struct Installer {
     pub url: String,
     /// Lowercase hexadecimal.
