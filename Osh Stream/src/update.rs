@@ -103,7 +103,7 @@ mod tests {
         let local = Path::new("Users").join("Ana").join("AppData").join("Local");
         let under = |parts: &[&str]| parts.iter().fold(local.clone(), |path, part| path.join(part));
         assert!(is_installed(&under(&["Programs", "osh-stream", "osh-stream.exe"]), &local));
-        assert!(is_installed(&under(&["programs", "SCREEN-X", "osh-stream.exe"]), &local), "Windows paths ignore case");
+        assert!(is_installed(&under(&["programs", "OSH-STREAM", "osh-stream.exe"]), &local), "Windows paths ignore case");
         assert!(!is_installed(&under(&["Programs", "osh-stream", "sub", "osh-stream.exe"]), &local));
         assert!(!is_installed(&Path::new("Users").join("Ana").join("Downloads").join("osh-stream.exe"), &local));
     }
