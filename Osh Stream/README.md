@@ -134,8 +134,8 @@ cargo clippy --locked --all-targets -- -D warnings
 ```powershell
 .\installer\build.ps1 `
   -BinDir .\target\release `
-  -Out .\release\osh-stream-1.1.2-windows-x64.msi `
-  -Version 1.1.2
+  -Out .\release\osh-stream-1.1.3-windows-x64.msi `
+  -Version 1.1.3
 ```
 
 The icon is read from `assets/icon.png`. `build.rs` generates the Windows `.ico`, executable icon, tray icon, and installer icon from that source file during the build.
@@ -148,8 +148,8 @@ Create and push a version tag from the `main` branch:
 git add .
 git commit -m "Prepare Osh Stream release"
 git push origin main
-git tag v1.1.2
-git push origin v1.1.2
+git tag v1.1.3
+git push origin v1.1.3
 ```
 
 The release workflow builds the Windows executable and MSI, creates the portable ZIP, generates SHA-256 checksums, and publishes the GitHub Release.
