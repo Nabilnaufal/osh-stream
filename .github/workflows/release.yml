@@ -62,6 +62,7 @@ jobs:
             '```text' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             Get-Content $log | Select-Object -Last 500 | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
             '```' | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+            Get-Content $log | Select-Object -Last 100 | ForEach-Object { Write-Output "::error title=cargo test output::$($_)" }
           }
           exit $code
       - name: Upload test output
