@@ -6,6 +6,16 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-02
+
+### Fixed
+
+- Reworked the TikTok LIVE room lifecycle to use Rust-side LIVE Studio-compatible requests.
+- Added regional webcast host selection, request identity fields, cookie forwarding, and POST body
+  `x-ss-stub` hashes.
+- Added `prepare`, `living`, and explicit `finish` anchor heartbeats so rooms stay synchronized with
+  the RTMP stream.
+
 ## [1.1.9] - 2027-01-02
 
 ### Fixed

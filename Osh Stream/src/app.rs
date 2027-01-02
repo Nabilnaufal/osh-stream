@@ -424,7 +424,7 @@ pub struct App {
     /// The TikTok login window, while it is open.
     tiktok_job: Option<tiktok::Job>,
     /// The TikTok room being closed after the stream stops.
-    tiktok_end: Option<tiktok::EndJob>,
+    tiktok_end: Option<tiktok::LiveJob>,
     tiktok_state: TikTokState,
     /// TikTok's LIVE topics and games, and reading them.
     tiktok_ui: tiktok_ui::TikTokUi,
@@ -1204,6 +1204,11 @@ impl App {
             return self.set_status(stream_ui::not_streamable(), None, true);
         }
         *stream = Some(client);
+        if self.config.stream.service == StreamService::TikTokLive
+            && let Some(live) = &self.tiktok_end
+        {
+            live.set_living();
+        }
         self.status = None;
         self.stream_ui.primary_error = None;
         // The other targets of the live, each on its own connection.
@@ -1264,9 +1269,13 @@ impl App {
         let Some(client) = stream.take() else { return };
         session.shared.outputs.lock().unwrap().clear_streams();
         let others: Vec<StreamClient> = extras.drain(..).filter_map(|t| t.client).collect();
+        let tiktok_finish = tiktok.then(|| self.tiktok_end.as_ref().map(tiktok::LiveJob::finish_signal)).flatten();
         thread::spawn(move || {
             client.stop();
             others.into_iter().for_each(StreamClient::stop);
+            if let Some(finish) = tiktok_finish {
+                finish.store(true, Ordering::Release);
+            }
         });
         let last_output = recording.is_none() && !*replay;
         // TikTok keeps the room listed after its ingest disappears; ending the stream ends the
@@ -1281,17 +1290,21 @@ impl App {
         }
     }
 
-    /// Closes the TikTok room the stream was publishing to, in the background: it reuses the
-    /// Edge profile's session, the same one that created the room.
+    /// Finishes the TikTok room with the room/stream ids returned by create.
     fn end_tiktok_live(&mut self, ctx: &egui::Context) {
         if self.tiktok_end.is_some() {
+            self.set_status(
+                tr!("Cerrando el LIVE de TikTok…", "Ending the TikTok LIVE…"),
+                None,
+                false,
+            );
+            ctx.request_repaint();
             return;
         }
-        self.tiktok_end = Some(tiktok::EndJob::start(ctx.clone()));
         self.set_status(
-            tr!("Cerrando el LIVE de TikTok…", "Ending the TikTok LIVE…"),
+            tr!("El LIVE de TikTok no tenía estado de room; TikTok lo cerrará por timeout.", "The TikTok LIVE had no room state; TikTok will close it by timeout."),
             None,
-            false,
+            true,
         );
         ctx.request_repaint();
     }
@@ -2093,6 +2106,9 @@ impl App {
                         dialog.draft.stream.key = key;
                     }
                     self.tiktok_state = TikTokState::Ready { room, at: Instant::now() };
+                    if let TikTokState::Ready { room, .. } = &self.tiktok_state {
+                        self.tiktok_end = Some(tiktok::LiveJob::start(room.clone(), ctx.clone()));
+                    }
                     self.set_status(
                         tr!(
                             "Clave de TikTok lista. Inicia la transmisión en los próximos 5 minutos.",

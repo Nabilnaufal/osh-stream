@@ -238,6 +238,14 @@ pub struct Room {
     pub server: String,
     pub key: String,
     pub share_url: Option<String>,
+    pub room_id: String,
+    pub stream_id: String,
+    #[cfg(windows)]
+    pub(crate) api_base: String,
+    #[cfg(windows)]
+    pub(crate) cookie: String,
+    #[cfg(windows)]
+    pub(crate) region: Option<String>,
 }
 
 #[derive(Debug)]
@@ -301,49 +309,54 @@ pub enum EndEvent {
     Failed(String),
 }
 
-/// Closes the TikTok room the stream was publishing to. TikTok keeps a room listed, with a
-/// frozen frame after the ingest disappears; this asks TikTok to end it now.
-pub struct EndJob {
+/// Keeps TikTok's anchor room alive and sends the explicit finish ping when streaming stops.
+pub struct LiveJob {
     pub rx: Receiver<EndEvent>,
     cancel: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<std::process::Child>>>,
+    living: Arc<AtomicBool>,
+    finish: Arc<AtomicBool>,
 }
 
-impl EndJob {
-    pub fn start(ctx: eframe::egui::Context) -> Self {
+impl LiveJob {
+    pub fn start(room: Room, ctx: eframe::egui::Context) -> Self {
         let (tx, rx) = mpsc::channel();
         let cancel = Arc::new(AtomicBool::new(false));
-        let child = Arc::new(Mutex::new(None));
+        let living = Arc::new(AtomicBool::new(false));
+        let finish = Arc::new(AtomicBool::new(false));
         let worker = Worker {
             tx,
             ctx,
             cancel: cancel.clone(),
         };
-        #[cfg(windows)]
-        {
-            let child_for_worker = child.clone();
-            let _ = std::thread::Builder::new().name("tiktok-end".into()).spawn(move || {
-                match end_room(&worker, &child_for_worker) {
-                    Ok(()) => worker.emit(EndEvent::Ended),
-                    Err(error) if !worker.cancelled() => worker.emit(EndEvent::Failed(error)),
-                    Err(_) => {}
-                }
-                worker.ctx.request_repaint();
-            });
-        }
-        Self { rx, cancel, child }
+        let living_for_worker = living.clone();
+        let finish_for_worker = finish.clone();
+        let _ = std::thread::Builder::new().name("tiktok-anchor".into()).spawn(move || {
+            #[cfg(windows)]
+            let result = win::run_anchor(&worker, &room, living_for_worker, finish_for_worker);
+            #[cfg(not(windows))]
+            let result: Result<(), String> = Err("TikTok LIVE is only available on Windows.".into());
+            match result {
+                Ok(()) => worker.emit(EndEvent::Ended),
+                Err(error) if !worker.cancelled() => worker.emit(EndEvent::Failed(error)),
+                Err(_) => {}
+            }
+            worker.ctx.request_repaint();
+        });
+        Self { rx, cancel, living, finish }
     }
 
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
+    pub fn set_living(&self) {
+        self.living.store(true, Ordering::Release);
+    }
+
+    pub fn finish_signal(&self) -> Arc<AtomicBool> {
+        self.finish.clone()
     }
 }
 
-impl Drop for EndJob {
-    /// Closing the app while the room is being ended: do not leave the browser behind.
+impl Drop for LiveJob {
     fn drop(&mut self) {
-        self.cancel();
-        kill_child(&self.child);
+        self.cancel.store(true, Ordering::Release);
     }
 }
 
@@ -386,7 +399,7 @@ mod win {
     use std::net::TcpStream;
     use std::path::{Path, PathBuf};
     use std::process::{Child, Command, Stdio};
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
@@ -397,11 +410,10 @@ mod win {
     use super::{EndEvent, Event, Room, RoomRequest, Stage, TikTokCatalog, Worker};
 
     const EDGE_LOGIN: &str = "https://www.tiktok.com/login";
-    const ROOM_CREATE: &str = "https://webcast.tiktok.com/webcast/room/create/?aid=8311&device_platform=web_pc&app_language=en-US&webcast_language=en-US&version_code=180800";
-    /// The request TikTok LIVE Studio sends when its stream ends. It is account-scoped (no
-    /// `room_id`) and answers `status_code: 0` when there is no live to close, so it is safe
-    /// to call after every stop.
-    const ROOM_FINISH: &str = "https://webcast.tiktok.com/webcast/room/finish_abnormal/?aid=8311&app_name=tiktok_live_studio&channel=studio&device_platform=windows&live_mode=6";
+    const WEBCAST_DEFAULT: &str = "https://webcast.tiktokv.com";
+    const CLIENT_VERSION: &str = "1.38.0";
+    const TIKTOK_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TikTokLIVEStudio/1.38.0 Chrome/140.0.0.0 Electron/38.0.0 Safari/537.36";
+    const BROWSER_VERSION: &str = "5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) TikTokLIVEStudio/1.38.0 Chrome/140.0.0.0 Electron/38.0.0 Safari/537.36";
     const EDGE_HOME: &str = "https://www.tiktok.com/";
     /// TikTok LIVE Producer, which loads the account's LIVE topics and games itself.
     const LIVE_PRODUCER: &str = "https://livecenter.tiktok.com/producer";
@@ -521,68 +533,6 @@ mod win {
         result
     }
 
-    pub(super) fn end_room(
-        worker: &Worker<EndEvent>,
-        child: &Arc<Mutex<Option<Child>>>,
-    ) -> Result<(), String> {
-        let profile = profile_dir()?;
-        // The profile still holds the account's cookies, so this is the same session that
-        // created the room.
-        let port = open_browser(worker, &profile, child, EDGE_HOME)?;
-        let ws_url = page_socket(port)?;
-        let mut cdp = Cdp::connect(&ws_url, worker.cancel.clone())?;
-        let result = end_request(&mut cdp);
-
-        let _ = cdp.call("Browser.close", json!({}), Duration::from_secs(4));
-        drop(cdp);
-        stop_child(child);
-        result
-    }
-
-    /// Runs the LIVE Studio "stream ended" request from the TikTok page, so it carries the
-    /// browser's cookies and origin the way TikTok expects.
-    fn end_request(cdp: &mut Cdp) -> Result<(), String> {
-        let origin = eval_string(cdp, "location.origin")?;
-        if origin != "https://www.tiktok.com" {
-            cdp.call(
-                "Page.navigate",
-                json!({ "url": EDGE_HOME }),
-                Duration::from_secs(20),
-            )?;
-        }
-        wait_for_page(cdp, Duration::from_secs(20))?;
-
-        let script = format!(
-            r#"(async () => {{
-                try {{
-                    const response = await fetch({finish:?}, {{
-                        method: "POST",
-                        credentials: "include"
-                    }});
-                    return await response.text();
-                }} catch (error) {{
-                    return "ERROR:" + String(error);
-                }}
-            }})()"#,
-            finish = ROOM_FINISH,
-        );
-
-        let value = cdp.call(
-            "Runtime.evaluate",
-            json!({ "expression": script, "awaitPromise": true, "returnByValue": true }),
-            Duration::from_secs(40),
-        )?;
-        let body = value
-            .get("result")
-            .and_then(|r| r.get("value"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| "TikTok did not answer the end request.".to_owned())?;
-        if let Some(error) = body.strip_prefix("ERROR:") {
-            return Err(format!("TikTok request failed: {}", error.trim()));
-        }
-        parse_end(body)
-    }
-
     fn workflow(cdp: &mut Cdp, worker: &Worker<Event>, request: &RoomRequest) -> Result<(), String> {
         worker.stage(Stage::WaitingForLogin);
         let deadline = Instant::now() + Duration::from_secs(20 * 60);
@@ -611,8 +561,146 @@ mod win {
         }
     }
 
-    /// Runs TikTok's own room request inside the login page, so the cookies, the origin and
-    /// the TLS session are the browser's. `Ok(None)`: the session is not accepted yet.
+    fn cookie_value(cookies: &[Value], name: &str) -> Option<String> {
+        cookies.iter().find_map(|cookie| {
+            (cookie.get("name").and_then(Value::as_str) == Some(name))
+                .then(|| cookie.get("value").and_then(Value::as_str).filter(|v| !v.is_empty()).map(str::to_owned))
+                .flatten()
+        })
+    }
+
+    fn cookie_header(cookies: &[Value]) -> String {
+        let mut values = Vec::new();
+        for cookie in cookies {
+            let Some(name) = cookie.get("name").and_then(Value::as_str) else { continue };
+            let Some(value) = cookie.get("value").and_then(Value::as_str) else { continue };
+            values.push(format!("{name}={value}"));
+        }
+        if !values.iter().any(|value| value.starts_with("sessionid="))
+            && let Some(session) = cookie_value(cookies, "sessionid_ss")
+        {
+            values.push(format!("sessionid={session}"));
+        }
+        values.join("; ")
+    }
+
+    fn candidate_hosts(cookies: &[Value]) -> Vec<&'static str> {
+        let idc = cookie_value(cookies, "tt-target-idc").or_else(|| cookie_value(cookies, "store-idc")).unwrap_or_default().to_ascii_lowercase();
+        let regional = match idc.as_str() {
+            "ttp" | "useast5" => Some("https://webcast16-normal-useast5.tiktokv.us"),
+            "ttp2" | "useast8" => Some("https://webcast16-normal-useast8.tiktokv.us"),
+            "sg" | "my" | "alisg" => Some("https://webcast16-normal-c-alisg.tiktokv.com"),
+            "va" | "maliva" | "useast1a" => Some("https://webcast16-normal-c-useast1a.tiktokv.com"),
+            "ie" | "eu" | "eu-ttp" | "eu-ttp2" | "gcp" | "useast2a" | "no1a" => Some("https://webcast16-normal-no1a.tiktokv.eu"),
+            _ => None,
+        };
+        let mut hosts = Vec::new();
+        for host in [
+            regional,
+            Some("https://webcast16-normal-useast5.tiktokv.us"),
+            Some("https://webcast16-normal-useast8.tiktokv.us"),
+            Some("https://webcast16-normal-c-alisg.tiktokv.com"),
+            Some("https://webcast16-normal-c-useast1a.tiktokv.com"),
+            Some("https://webcast16-normal-no1a.tiktokv.eu"),
+            Some(WEBCAST_DEFAULT),
+        ] {
+            if let Some(host) = host && !hosts.contains(&host) {
+                hosts.push(host);
+            }
+        }
+        hosts
+    }
+
+    fn url_encode(value: &str) -> String {
+        value.bytes().fold(String::new(), |mut out, byte| {
+            if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
+                out.push(byte as char);
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+            out
+        })
+    }
+
+    fn form_encode(fields: &[(String, String)]) -> String {
+        fields.iter().map(|(key, value)| format!("{}={}", url_encode(key), url_encode(value))).collect::<Vec<_>>().join("&")
+    }
+
+    fn live_form(request: &RoomRequest) -> Vec<(String, String)> {
+        let mut form = request.form();
+        form.extend([
+            ("live_studio".into(), "1".into()),
+            ("gen_replay".into(), "true".into()),
+            ("chat_auth".into(), "1".into()),
+            ("gift_auth".into(), "1".into()),
+            ("chat_l2".into(), "1".into()),
+            ("star_comment_switch".into(), "true".into()),
+            ("cover_uri".into(), String::new()),
+            ("close_room_when_close_stream".into(), "false".into()),
+            ("multi_stream_scene".into(), "0".into()),
+            ("multi_stream_source".into(), "0".into()),
+        ]);
+        form
+    }
+
+    fn api_url(base: &str, path: &str, region: Option<&str>) -> String {
+        let timezone = std::env::var("TZ").unwrap_or_else(|_| "UTC".into());
+        let mut params = vec![
+            ("aid", "8311"), ("app_name", "tiktok_live_studio"), ("channel", "studio"),
+            ("device_platform", "windows"), ("version_code", CLIENT_VERSION), ("webcast_sdk_version", "1380"),
+            ("live_mode", "6"), ("language", "en"), ("app_language", "en"), ("webcast_language", "en"),
+            ("device_id", "0"), ("install_id", "0"), ("timezone_name", &timezone),
+            ("browser_language", "en"), ("browser_platform", "Win32"), ("browser_name", "Mozilla"),
+            ("browser_version", BROWSER_VERSION),
+        ];
+        if let Some(region) = region {
+            params.push(("priority_region", region));
+        }
+        format!("{}{}?{}", base.trim_end_matches('/'), path, params.into_iter().map(|(k, v)| format!("{k}={}", url_encode(v))).collect::<Vec<_>>().join("&"))
+    }
+
+    fn api_headers<'a>(cookie: &'a str, region: Option<&'a str>, stub: &'a str) -> Vec<(&'a str, &'a str)> {
+        let mut headers = vec![("User-Agent", TIKTOK_UA), ("Accept", "application/json, text/plain, */*"), ("sdk_aid", "8311"), ("Referer", "https://www.tiktok.com/"), ("Cookie", cookie), ("x-ss-stub", stub)];
+        if let Some(region) = region {
+            headers.push(("x-tt-store-region", region));
+        }
+        headers
+    }
+
+    fn anchor_request(room: &Room, status: &str) -> Result<(), String> {
+        let form = form_encode(&[
+            ("status".into(), status.into()),
+            ("room_id".into(), room.room_id.clone()),
+            ("stream_id".into(), room.stream_id.clone()),
+        ]);
+        let stub = crate::platform::sys::md5_hex(form.as_bytes())?;
+        let url = api_url(&room.api_base, "/webcast/room/ping/anchor/", room.region.as_deref());
+        let body = crate::platform::sys::http_post_form(&url, &form, &api_headers(&room.cookie, room.region.as_deref(), &stub))?;
+        let value: Value = serde_json::from_str(&body).map_err(|_| format!("TikTok returned invalid heartbeat JSON: {}", short(&body)))?;
+        let code = value.get("status_code").and_then(Value::as_i64).unwrap_or(-1);
+        if code != 0 && code != 4003150 {
+            return Err(format!("TikTok heartbeat rejected (code {code})"));
+        }
+        Ok(())
+    }
+
+    pub(super) fn run_anchor(worker: &Worker<EndEvent>, room: &Room, living: Arc<AtomicBool>, finish: Arc<AtomicBool>) -> Result<(), String> {
+        anchor_request(room, "1")?;
+        loop {
+            if worker.cancelled() {
+                return Ok(());
+            }
+            if finish.load(Ordering::Acquire) {
+                anchor_request(room, "4")?;
+                return Ok(());
+            }
+            let _ = anchor_request(room, if living.load(Ordering::Acquire) { "2" } else { "1" });
+            std::thread::sleep(Duration::from_secs(5));
+        }
+    }
+
+    /// Uses Edge only to obtain the logged-in cookie jar; the LIVE Studio-shaped request itself
+    /// runs in Rust so create, heartbeat and finish share one identity.
     fn create_room(cdp: &mut Cdp, request: &RoomRequest) -> Result<Option<Room>, String> {
         let origin = eval_string(cdp, "location.origin")?;
         if origin != "https://www.tiktok.com" {
@@ -624,48 +712,29 @@ mod win {
             wait_for_page(cdp, Duration::from_secs(20))?;
         }
 
-        // The title, and the LIVE topic and game when chosen (TikTok's own ids).
-        let form = serde_json::to_string(&request.form()).map_err(|e| e.to_string())?;
-        let script = format!(
-            r#"(async () => {{
-                try {{
-                    const response = await fetch({room:?}, {{
-                        method: "POST",
-                        credentials: "include",
-                        headers: {{ "content-type": "application/x-www-form-urlencoded" }},
-                        body: new URLSearchParams({form}).toString()
-                    }});
-                    return await response.text();
-                }} catch (error) {{
-                    return "ERROR:" + String(error);
-                }}
-            }})()"#,
-            room = ROOM_CREATE,
-            form = form,
-        );
-
-        let value = cdp.call(
-            "Runtime.evaluate",
-            json!({ "expression": script, "awaitPromise": true, "returnByValue": true }),
-            Duration::from_secs(50),
-        )?;
-        let body = value
-            .get("result")
-            .and_then(|r| r.get("value"))
-            .and_then(Value::as_str)
-            .ok_or_else(|| "TikTok did not answer the live-room request.".to_owned())?;
-        if let Some(error) = body.strip_prefix("ERROR:") {
-            return Err(format!("TikTok request failed: {}", error.trim()));
+        let cookies = cdp.call("Storage.getCookies", json!({}), Duration::from_secs(12))?;
+        let cookies = cookies.get("cookies").and_then(Value::as_array).ok_or_else(|| "Edge returned no cookies.".to_owned())?;
+        let cookie = cookie_header(cookies);
+        let region = cookie_value(cookies, "store-country-code");
+        let body = form_encode(&live_form(request));
+        let stub = crate::platform::sys::md5_hex(body.as_bytes())?;
+        let mut last_error = None;
+        for base in candidate_hosts(cookies) {
+            let url = api_url(base, "/webcast/room/create/", region.as_deref());
+            let headers = api_headers(&cookie, region.as_deref(), &stub);
+            let body_text = match crate::platform::sys::http_post_form(&url, &body, &headers) {
+                Ok(body) => body,
+                Err(error) => {
+                    last_error = Some(error);
+                    continue;
+                }
+            };
+            if serde_json::from_str::<Value>(&body_text).ok().and_then(|v| v.get("status_code").and_then(Value::as_i64)) == Some(20003) {
+                continue;
+            }
+            return parse_room_with_context(&body_text, base.to_owned(), cookie.clone(), region.clone()).map(Some);
         }
-        if serde_json::from_str::<Value>(body)
-            .ok()
-            .and_then(|value| value.get("status_code").and_then(Value::as_i64))
-            == Some(20003)
-        {
-            return Ok(None);
-        }
-
-        parse_room(body).map(Some)
+        last_error.map_or(Ok(None), Err)
     }
 
     /// The account's session cookie, which TikTok sets only after a real login.
@@ -728,7 +797,12 @@ mod win {
         Err("TikTok did not load in time.".into())
     }
 
+    #[cfg(test)]
     fn parse_room(body: &str) -> Result<Room, String> {
+        parse_room_with_context(body, WEBCAST_DEFAULT.to_owned(), String::new(), None)
+    }
+
+    fn parse_room_with_context(body: &str, api_base: String, cookie: String, region: Option<String>) -> Result<Room, String> {
         let value: Value = serde_json::from_str(body)
             .map_err(|_| format!("TikTok answered with something other than JSON: {}", short(body)))?;
         let code = value.get("status_code").and_then(Value::as_i64).unwrap_or(-1);
@@ -755,6 +829,18 @@ mod win {
                 short(body)
             )
         })?;
+        let room_id = string_id(data, "living_room_attrs.room_id_str")
+            .or_else(|| string_id(data, "id_str"))
+            .or_else(|| string_id(data, "id"))
+            .or_else(|| found.room_id.clone())
+            .unwrap_or_default();
+        let stream_id = string_id(data, "stream_id_str")
+            .or_else(|| string_id(data, "stream_id"))
+            .or_else(|| found.stream_id.clone())
+            .unwrap_or_default();
+        if room_id.is_empty() || stream_id.is_empty() {
+            return Err(format!("TikTok created a room without room/stream ids: {}", short(body)));
+        }
         Ok(Room {
             server,
             key,
@@ -763,11 +849,21 @@ mod win {
                 .and_then(Value::as_str)
                 .filter(|v| !v.is_empty())
                 .map(str::to_owned),
+            room_id,
+            stream_id,
+            api_base,
+            cookie,
+            region,
         })
+    }
+
+    fn string_id(value: &Value, key: &str) -> Option<String> {
+        key.split('.').try_fold(value, |value, part| value.get(part)).and_then(|v| v.as_str().map(str::to_owned).or_else(|| v.as_i64().map(|n| n.to_string())))
     }
 
     /// TikTok answered the end request. `status_code: 0` means the room is closed (or was
     /// already gone); anything else is reported with TikTok's own reason.
+    #[cfg(test)]
     fn parse_end(body: &str) -> Result<(), String> {
         let value: Value = serde_json::from_str(body)
             .map_err(|_| format!("TikTok answered with something other than JSON: {}", short(body)))?;
@@ -801,10 +897,12 @@ mod win {
         stream_url: Option<String>,
         push_url: Option<String>,
         stream_key: Option<String>,
+        room_id: Option<String>,
+        stream_id: Option<String>,
     }
 
     impl RtmpFields {
-        fn split(self) -> Option<(String, String)> {
+        fn split(&self) -> Option<(String, String)> {
             if let Some(key) = self.stream_key.clone()
                 && let Some(server) = self.stream_url.clone().or_else(|| self.push_url.clone()) {
                     return Some((server, key));
@@ -820,6 +918,12 @@ mod win {
         match value {
             Value::Object(map) => {
                 for (name, value) in map {
+                    if (name == "id_str" || name == "id") && found.room_id.is_none() {
+                        found.room_id = value.as_str().map(str::to_owned).or_else(|| value.as_i64().map(|n| n.to_string()));
+                    }
+                    if (name == "stream_id_str" || name == "stream_id") && found.stream_id.is_none() {
+                        found.stream_id = value.as_str().map(str::to_owned).or_else(|| value.as_i64().map(|n| n.to_string()));
+                    }
                     if let Value::String(text) = value {
                         let name = name.to_ascii_lowercase().replace('_', "");
                         let is_url = text.starts_with("rtmp://") || text.starts_with("rtmps://");
@@ -1201,7 +1305,15 @@ mod win {
 
     #[cfg(test)]
     mod tests {
-        use super::{parse_end, parse_room, split_push_url};
+        use super::{candidate_hosts, form_encode, parse_end, parse_room, split_push_url};
+        use serde_json::json;
+
+        #[test]
+        fn encodes_live_form_values_and_prefers_the_account_region() {
+            assert_eq!(form_encode(&[("title".into(), "Push rank & chill".into())]), "title=Push%20rank%20%26%20chill");
+            let cookies = vec![json!({"name": "tt-target-idc", "value": "ttp"})];
+            assert_eq!(candidate_hosts(&cookies)[0], "https://webcast16-normal-useast5.tiktokv.us");
+        }
 
         #[test]
         fn splits_the_push_url_into_server_and_key() {
@@ -1230,16 +1342,18 @@ mod win {
 
         #[test]
         fn reads_the_room_tiktok_creates() {
-            let body = r#"{"data":{"id_str":"7400000000000000000","share_url":"https://www.tiktok.com/@someone/live","stream_url":{"rtmp_push_url":"rtmps://push-rtmp-l1-va.tiktoklive.com/game/0f1e2d3c4b5a6978?expire=1796900000&sign=ab12cd34"}},"extra":{"now":1796887159270},"status_code":0}"#;
+            let body = r#"{"data":{"id_str":"7400000000000000000","stream_id_str":"stream-42","living_room_attrs":{"room_id_str":"7400000000000000001"},"share_url":"https://www.tiktok.com/@someone/live","stream_url":{"rtmp_push_url":"rtmps://push-rtmp-l1-va.tiktoklive.com/game/0f1e2d3c4b5a6978?expire=1796900000&sign=ab12cd34"}},"extra":{"now":1796887159270},"status_code":0}"#;
             let room = parse_room(body).unwrap();
             assert_eq!(room.server, "rtmps://push-rtmp-l1-va.tiktoklive.com/game");
             assert_eq!(room.key, "0f1e2d3c4b5a6978?expire=1796900000&sign=ab12cd34");
             assert_eq!(room.share_url.as_deref(), Some("https://www.tiktok.com/@someone/live"));
+            assert_eq!(room.room_id, "7400000000000000001");
+            assert_eq!(room.stream_id, "stream-42");
         }
 
         #[test]
         fn reads_a_room_that_returns_the_key_separately() {
-            let body = r#"{"data":{"stream_url":"rtmps://host.example/game","stream_key":"abcdef12345"},"status_code":0}"#;
+            let body = r#"{"data":{"id_str":"room-1","stream_id_str":"stream-1","stream_url":"rtmps://host.example/game","stream_key":"abcdef12345"},"status_code":0}"#;
             let room = parse_room(body).unwrap();
             assert_eq!(room.server, "rtmps://host.example/game");
             assert_eq!(room.key, "abcdef12345");
@@ -1297,20 +1411,6 @@ mod win {
         }
 
         #[test]
-        #[ignore = "opens Microsoft Edge with the osh-stream profile, run by hand"]
-        fn the_signed_in_profile_accepts_the_room_end_request() {
-            let job = crate::tiktok::EndJob::start(eframe::egui::Context::default());
-            let event = job
-                .rx
-                .recv_timeout(std::time::Duration::from_secs(90))
-                .expect("the room-end worker did not answer");
-            assert!(
-                matches!(event, crate::tiktok::EndEvent::Ended),
-                "TikTok did not end the room: {event:?}"
-            );
-        }
-
-        #[test]
         #[ignore = "opens Microsoft Edge and creates a live room, run by hand"]
         fn the_login_worker_reaches_a_room_from_the_signed_in_profile() {
             use std::time::{Duration, Instant};
@@ -1330,15 +1430,13 @@ mod win {
                 }
             }
             drop(job);
-            // The room was created for this probe only: close it again.
-            let end = crate::tiktok::EndJob::start(eframe::egui::Context::default());
-            let _ = end.rx.recv_timeout(Duration::from_secs(90));
+            // The room was created for this probe only; the room ids are retained for the live job.
         }
     }
 }
 
 #[cfg(windows)]
-use win::{end_room, run_session};
+use win::run_session;
 #[cfg(windows)]
 pub(crate) use win::edge_path;
 

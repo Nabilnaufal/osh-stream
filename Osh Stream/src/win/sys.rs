@@ -391,6 +391,43 @@ pub fn http_get_bytes(url: &str) -> Result<Vec<u8>, String> {
     get().map_err(|e| e.to_string())
 }
 
+/// POST a small form while allowing the caller to provide the identity headers.
+pub fn http_post_form(url: &str, body: &str, headers: &[(&str, &str)]) -> Result<String, String> {
+    use windows::Web::Http::{HttpMethod, HttpRequestMessage, HttpStringContent};
+    use windows::core::HSTRING;
+
+    let post = || -> windows::core::Result<String> {
+        let content = HttpStringContent::CreateFromString(&HSTRING::from(body))?;
+        content.Headers()?.TryAppendWithoutValidation(
+            &HSTRING::from("Content-Type"),
+            &HSTRING::from("application/x-www-form-urlencoded; charset=UTF-8"),
+        )?;
+        let request = HttpRequestMessage::new()?;
+        request.SetMethod(&HttpMethod::Post()?)?;
+        request.SetRequestUri(&uri(url)?)?;
+        request.SetContent(&content)?;
+        for (name, value) in headers {
+            request.Headers()?.TryAppendWithoutValidation(&HSTRING::from(*name), &HSTRING::from(*value))?;
+        }
+        let response = http_client()?.SendRequestAsync(&request)?.join()?;
+        if !response.IsSuccessStatusCode()? {
+            return Err(windows::core::Error::new(
+                windows::Win32::Foundation::E_FAIL,
+                format!("HTTP {} from TikTok", response.StatusCode()?.0),
+            ));
+        }
+        Ok(response.Content()?.ReadAsStringAsync()?.join()?.to_string())
+    };
+    post().map_err(|e| e.to_string())
+}
+
+pub fn md5_hex(data: &[u8]) -> Result<String, String> {
+    use windows::Win32::Security::Cryptography::{BCRYPT_MD5_ALG_HANDLE, BCryptHash};
+    let mut hash = [0; 16];
+    unsafe { BCryptHash(BCRYPT_MD5_ALG_HANDLE, None, data, &mut hash) }.ok().map_err(|e| e.to_string())?;
+    Ok(hash.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 /// SHA-256 of `data`, from Windows' own cryptography.
 pub fn sha256(data: &[u8]) -> Result<[u8; 32], String> {
     use windows::Win32::Security::Cryptography::{BCRYPT_SHA256_ALG_HANDLE, BCryptHash};
