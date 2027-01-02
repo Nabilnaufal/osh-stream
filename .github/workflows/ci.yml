@@ -35,17 +35,7 @@ jobs:
           rustc -V
       - uses: Swatinem/rust-cache@v2
       - name: Test
-        run: |
-          $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
-          & cargo test --locked 2>&1 | Tee-Object -FilePath $log
-          $code = $LASTEXITCODE
-          if ($code -ne 0) {
-            $lines = Get-Content $log | Where-Object { $_ -notmatch '^test .* \.\.\. (ok|ignored)' }
-            $tail = ($lines | Select-Object -Last 25) -join "`n"
-            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($tail))
-            Write-Output "::error title=cargo test output::$b64"
-          }
-          exit $code
+        run: cargo test --locked
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
       - name: Release build
