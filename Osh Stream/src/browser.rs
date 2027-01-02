@@ -262,6 +262,7 @@ pub enum Status {
 struct Shared {
     stop: AtomicBool,
     frame: Mutex<Option<Arc<Bitmap>>>,
+    frame_changed: AtomicBool,
     status: Mutex<Status>,
 }
 
@@ -303,10 +304,18 @@ impl BrowserSources {
             if self.workers.contains_key(id) {
                 continue;
             }
-            let shared = Arc::new(Shared { stop: AtomicBool::new(false), frame: Mutex::new(None), status: Mutex::new(Status::Loading) });
+            let shared = Arc::new(Shared { stop: AtomicBool::new(false), frame: Mutex::new(None), frame_changed: AtomicBool::new(false), status: Mutex::new(Status::Loading) });
             start(*id, item.clone(), shared.clone(), ctx.clone());
             self.workers.insert(*id, Worker { item: item.clone(), shared });
         }
+    }
+
+    /// Whether a browser produced a new frame since the last composition pass.
+    ///
+    /// A repaint alone does not change the compositor's composition: the new bitmap id must be
+    /// passed through `build_composition` and submitted to the GPU.
+    pub fn take_frame_changes(&self) -> bool {
+        self.workers.values().any(|worker| worker.shared.frame_changed.swap(false, Ordering::AcqRel))
     }
 
     /// The layer's last picture.
@@ -343,6 +352,7 @@ mod win {
     use std::net::TcpStream;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
+    use std::sync::atomic::Ordering;
     use std::time::{Duration, Instant};
 
     use serde_json::{Value, json};
@@ -856,6 +866,7 @@ mod win {
                         && let Ok(bitmap) = decode_frame(data)
                     {
                         *shared.frame.lock().unwrap() = Some(Arc::new(bitmap));
+                        shared.frame_changed.store(true, Ordering::Release);
                         shared.set_status(Status::Active);
                         ctx.request_repaint();
                     }
@@ -889,6 +900,7 @@ mod win {
                         match decode_frame(data) {
                             Ok(bitmap) => {
                                 *shared.frame.lock().unwrap() = Some(Arc::new(bitmap));
+                                shared.frame_changed.store(true, Ordering::Release);
                                 shared.set_status(Status::Active);
                                 ctx.request_repaint();
                             }
@@ -1028,7 +1040,7 @@ mod win {
         fn live_page_sends_frames() {
             let url = std::env::var("SCREEN_X_BROWSER_URL").unwrap_or_else(|_| "https://example.com/".to_owned());
             let item = BrowserItem { url, ..BrowserItem::default() };
-            let shared = Arc::new(Shared { stop: std::sync::atomic::AtomicBool::new(false), frame: std::sync::Mutex::new(None), status: std::sync::Mutex::new(Status::Loading) });
+            let shared = Arc::new(Shared { stop: std::sync::atomic::AtomicBool::new(false), frame: std::sync::Mutex::new(None), frame_changed: std::sync::atomic::AtomicBool::new(false), status: std::sync::Mutex::new(Status::Loading) });
             let ctx = eframe::egui::Context::default();
             let (worker_shared, worker_item) = (shared.clone(), item.clone());
             let id = 900_000 + u64::from(std::process::id());
@@ -1087,6 +1099,7 @@ requestAnimationFrame(tick);
             let shared = Arc::new(Shared {
                 stop: std::sync::atomic::AtomicBool::new(false),
                 frame: std::sync::Mutex::new(None),
+                frame_changed: std::sync::atomic::AtomicBool::new(false),
                 status: std::sync::Mutex::new(Status::Loading),
             });
             let ctx = eframe::egui::Context::default();
@@ -1327,6 +1340,10 @@ mod tests {
         sources.sync(&[(1, item.clone()), (2, item.clone())], &ctx);
         assert_eq!(sources.running(), [1, 2]);
         let first = sources.workers[&1].shared.clone();
+        assert!(!sources.take_frame_changes());
+        first.frame_changed.store(true, Ordering::Release);
+        assert!(sources.take_frame_changes(), "a new browser frame must invalidate the composition");
+        assert!(!sources.take_frame_changes(), "the invalidation is consumed once");
         // Refresh: the same layer, a new browser; the old one is told to close.
         let refreshed = BrowserItem { reload_seq: 1, ..item.clone() };
         sources.sync(&[(1, refreshed), (2, item.clone())], &ctx);

@@ -1,6 +1,6 @@
 //! "The Control Room", in matte charcoal: the palette, the egui visuals and the small painted
 //! parts every dock and dialog shares (see DESIGN.md). Soft warm-grey surfaces layered by luminance
-//! and split by 1 px hairlines; a Rustcord blue fill for the main action; a calm slate blue for
+//! and split by 1 px hairlines; a vivid purple fill for the main action; a soft violet for
 //! selection, focus and what is on; red only for what is going out (LIVE, REC), clipping, mute
 //! and errors.
 
@@ -18,8 +18,8 @@ pub(super) const SURFACE: Color32 = Color32::from_rgb(0x2C, 0x2D, 0x31);
 pub(super) const RAISED: Color32 = Color32::from_rgb(0x33, 0x34, 0x3A);
 /// Hover, and raised controls.
 pub(super) const OVERLAY: Color32 = Color32::from_rgb(0x3B, 0x3D, 0x45);
-/// Behind the selected row (Scenes, Sources, the Settings page): a neutral slate.
-pub(super) const SELECTED: Color32 = Color32::from_rgb(0x3B, 0x3E, 0x48);
+/// Behind the selected row (Scenes, Sources, the Settings page): a neutral violet-slate.
+pub(super) const SELECTED: Color32 = Color32::from_rgb(0x35, 0x2E, 0x47);
 /// Every 1 px line.
 pub(super) const HAIRLINE: Color32 = Color32::from_rgb(0x43, 0x45, 0x4E);
 /// Lines under the pointer, the meter's reference marks, the Settings sidebar's edge.
@@ -34,22 +34,22 @@ pub(super) const TEXT_FAINT: Color32 = Color32::from_rgb(0x80, 0x84, 0x8E);
 
 // ------------------------------------------------------------------ the main action
 
-/// Start Streaming, OK: Rustcord's blue (#337ACA), a shade deeper so white text on it stays
-/// above 4.5:1 (4.7:1); kin to the slate blue of the sliders and the selected rows.
-pub(super) const PRIMARY_FILL: Color32 = Color32::from_rgb(0x31, 0x75, 0xC5);
-pub(super) const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x42, 0x89, 0xDB);
-pub(super) const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x27, 0x62, 0xA8);
+/// Start Streaming, OK: a vivid purple (#7A4CE0), chosen so white text on it stays above
+/// 4.5:1 (5.3:1); kin to the violet of the sliders and the selected rows.
+pub(super) const PRIMARY_FILL: Color32 = Color32::from_rgb(0x7A, 0x4C, 0xE0);
+pub(super) const PRIMARY_HOVER: Color32 = Color32::from_rgb(0x85, 0x57, 0xE3);
+pub(super) const PRIMARY_PRESSED: Color32 = Color32::from_rgb(0x64, 0x40, 0xC2);
 /// Text on the primary and red fills.
 pub(super) const ON_FILL: Color32 = Color32::WHITE;
 
 // ------------------------------------------------------------------ selection, focus, what is on
 
-/// Soft slate blue: the selected row's bar, the sliders, the selected layer, focus.
-pub(super) const ACCENT: Color32 = Color32::from_rgb(0x47, 0x82, 0xD6);
+/// Soft violet: the selected row's bar, the sliders, the selected layer, focus.
+pub(super) const ACCENT: Color32 = Color32::from_rgb(0xA8, 0x7B, 0xFF);
 /// Small accent text and badges (FX, MON, the encoder), links.
-pub(super) const ACCENT_BRIGHT: Color32 = Color32::from_rgb(0x63, 0x9A, 0xF0);
+pub(super) const ACCENT_BRIGHT: Color32 = Color32::from_rgb(0xC3, 0xAB, 0xFF);
 /// Selected text and the selected entry of a list in a drop-down.
-pub(super) const ACCENT_WASH: Color32 = Color32::from_rgb(0x2E, 0x3A, 0x4D);
+pub(super) const ACCENT_WASH: Color32 = Color32::from_rgb(0x33, 0x2A, 0x45);
 
 // ------------------------------------------------------------------ meaning
 
@@ -142,7 +142,7 @@ pub(super) fn inset_frame() -> egui::Frame {
 /// What a button says about itself.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Tone {
-    /// The main action: the primary blue fill.
+    /// The main action: the primary purple fill.
     Primary,
     /// Stopping what goes out: Tally Red.
     Live,

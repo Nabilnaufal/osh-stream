@@ -312,6 +312,11 @@ impl App {
     }
 
     pub(super) fn mixer_channels(&mut self, ui: &mut egui::Ui) {
+        const STRIP_INNER_WIDTH: f32 = 92.0;
+        const FADER_HEIGHT: f32 = 88.0;
+        const METER_WIDTH: f32 = 14.0;
+        const FADER_WIDTH: f32 = 26.0;
+        const FADER_GAP: f32 = 6.0;
         let dt = self.meter_last.elapsed().as_secs_f32().clamp(0.0, 0.1);
         self.meter_last = Instant::now();
         let rows = self.rows();
@@ -324,142 +329,187 @@ impl App {
         let mic_warning = self.telemetry.mic_warning;
         let waiting_to_talk = self.mic_waiting_to_talk();
         let multi_track = self.config.multi_track_audio;
-        for (i, row) in rows.into_iter().enumerate() {
-            // Waiting for the push-to-talk hotkey: shown and mixed as muted, but the mute button
-            // keeps saying what it was set to.
-            let waiting = row.id == ChannelId::Mic && waiting_to_talk;
-            let (mut volume, mut muted) = (row.volume, row.muted);
-            any |= row.enabled;
-            let live = row.input.as_ref().filter(|_| row.enabled);
-            let device_channel = matches!(row.id, ChannelId::Desktop | ChannelId::Mic);
-            let vol_gain = channel_gain(volume, false);
-            let vol_db_text = if vol_gain <= 1e-6 {
-                "-inf dB".to_owned()
-            } else {
-                let db = 20.0 * vol_gain.log10();
-                // A drag that ends a hair off 100 % is still 0.0 dB, not -0.0.
-                if db.abs() < 0.05 { "0.0 dB".to_owned() } else if db > 0.0 { format!("+{db:.1} dB") } else { format!("{db:.1} dB") }
-            };
+        egui::ScrollArea::horizontal()
+            .id_salt("mixer strips")
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing = vec2(6.0, 4.0);
+                    for (i, row) in rows.into_iter().enumerate() {
+                        // Waiting for the push-to-talk hotkey: shown and mixed as muted, but the
+                        // mute button keeps saying what it was set to.
+                        let waiting = row.id == ChannelId::Mic && waiting_to_talk;
+                        let (mut volume, mut muted) = (row.volume, row.muted);
+                        any |= row.enabled;
+                        let live = row.input.as_ref().filter(|_| row.enabled);
+                        let device_channel = matches!(row.id, ChannelId::Desktop | ChannelId::Mic);
+                        let vol_gain = channel_gain(volume, false);
+                        let vol_db_text = if vol_gain <= 1e-6 {
+                            "-inf dB".to_owned()
+                        } else {
+                            let db = 20.0 * vol_gain.log10();
+                            // A drag that ends a hair off 100 % is still 0.0 dB, not -0.0.
+                            if db.abs() < 0.05 {
+                                "0.0 dB".to_owned()
+                            } else if db > 0.0 {
+                                format!("+{db:.1} dB")
+                            } else {
+                                format!("{db:.1} dB")
+                            }
+                        };
 
-            ui.horizontal(|ui| {
-                ui.add(egui::Label::new(RichText::new(&row.label).color(TEXT)).truncate()).on_hover_text(&row.label);
-                if device_channel {
-                    if live.is_some() {
-                        // Device and Default/Disabled, as in Settings › Audio, without leaving
-                        // the mixer. A session keeps the inputs it started with, so while one
-                        // runs the picker is disabled.
-                        let menu = ui
-                            .add_enabled_ui(!busy, |ui| {
-                                tool_menu(ui, Tool::Dots, |ui| {
-                                    if ui.selectable_label(row.device.is_none(), tr!("(Por defecto)", "Default")).clicked() {
-                                        picked = Some((row.id.clone(), None, true));
-                                        ui.close();
+                        let meter_state = &mut self.meters[i];
+                        if let Some(input) = live {
+                            let gain = channel_gain(volume, muted || waiting);
+                            let (pl, pr) = input.stereo_peaks();
+                            meter_state.update([pl * gain, pr * gain], dt);
+                        } else {
+                            *meter_state = ChannelMeter::default();
+                        }
+                        let shown = *meter_state;
+
+                        egui::Frame::new()
+                            .fill(BASE)
+                            .stroke(Stroke::new(1.0, HAIRLINE))
+                            .corner_radius(3)
+                            .inner_margin(Margin::same(6))
+                            .show(ui, |ui| {
+                                ui.set_width(STRIP_INNER_WIDTH);
+                                ui.vertical_centered(|ui| {
+                                    ui.add(egui::Label::new(RichText::new(&row.label).strong().color(TEXT)).wrap())
+                                        .on_hover_text(&row.label);
+
+                                    // What is on, in short: monitoring, filters, the tracks besides Track 1.
+                                    let has_badges = row.settings.monitor.monitored()
+                                        || row.settings.filters.any()
+                                        || (multi_track && row.settings.tracks != crate::audio::TrackMask::default());
+                                    if has_badges {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+                                            if row.settings.monitor.monitored() {
+                                                badge(ui, "MON", ACCENT_BRIGHT).on_hover_text(row.settings.monitor.label());
+                                            }
+                                            if row.settings.filters.any() {
+                                                badge(ui, "FX", ACCENT_BRIGHT).on_hover_text(tr!("Filtros activos", "Filters on"));
+                                            }
+                                            if multi_track && row.settings.tracks != crate::audio::TrackMask::default() {
+                                                let tracks: String = (0..TRACKS).filter(|&t| row.settings.tracks.has(t)).map(|t| (t + 1).to_string()).collect();
+                                                badge(ui, &format!("T{tracks}"), TEXT_SECONDARY).on_hover_text(tr!("Pistas de audio", "Audio Tracks"));
+                                            }
+                                        });
                                     }
-                                    if ui.selectable_label(!row.enabled, tr!("Deshabilitado", "Disabled")).clicked() {
-                                        picked = Some((row.id.clone(), row.device.clone(), false));
-                                        ui.close();
+                                    if let Some(e) = live.and_then(|input| input.error()) {
+                                        ui.add(egui::Label::new(RichText::new("Error").small().color(RED)).wrap())
+                                            .on_hover_text(e);
                                     }
-                                    ui.separator();
-                                    for d in &row.devices {
-                                        let selected = row.device.as_deref() == Some(d.id.as_str());
-                                        if ui.selectable_label(selected, &d.name).clicked() {
-                                            picked = Some((row.id.clone(), Some(d.id.clone()), true));
-                                            ui.close();
+                                    if row.not_running {
+                                        ui.add(egui::Label::new(RichText::new(tr!("(no se está ejecutando)", "(not running)")).small().color(TEXT_SECONDARY)).wrap());
+                                    }
+                                    if row.id == ChannelId::Mic && mic_warning {
+                                        ui.add(egui::Label::new(RichText::new(tr!("Mic silenciado mientras hablas", "Mic muted while talking")).small().color(AMBER)).wrap())
+                                            .on_hover_text(tr!("Mic/Aux está silenciado pero capta tu voz. Quita el silencio para que se te oiga.", "Mic/Aux is muted but picks up your voice. Unmute it to be heard."));
+                                    }
+
+                                    ui.add_space(2.0);
+                                    let lead = ((STRIP_INNER_WIDTH - (METER_WIDTH + FADER_GAP + FADER_WIDTH)) * 0.5).max(0.0);
+                                    let mut changed = false;
+                                    ui.allocate_ui_with_layout(vec2(STRIP_INNER_WIDTH, FADER_HEIGHT), Layout::left_to_right(Align::Center), |ui| {
+                                        ui.spacing_mut().item_spacing.x = FADER_GAP;
+                                        ui.add_space(lead);
+                                        meter(ui, shown.db, shown.peak_db, muted || waiting || live.is_none(), FADER_HEIGHT);
+                                        if live.is_some() {
+                                            changed = volume_fader(ui, &mut volume, muted, FADER_WIDTH, FADER_HEIGHT);
+                                        } else {
+                                            ui.add_enabled_ui(false, |ui| {
+                                                volume_fader(ui, &mut volume, muted, FADER_WIDTH, FADER_HEIGHT);
+                                            });
+                                        }
+                                    });
+                                    ui.label(RichText::new(vol_db_text).monospace().color(TEXT));
+
+                                    let mut toggled = false;
+                                    let (mute_w, gear_w, dots_w) = (28.0, 24.0, 24.0);
+                                    let buttons = if device_channel && live.is_some() { 3.0 } else { 2.0 };
+                                    let total = mute_w + gear_w + if buttons > 2.0 { 4.0 + dots_w } else { 0.0 } + 4.0 * (buttons - 1.0);
+                                    let lead = ((STRIP_INNER_WIDTH - total) * 0.5).max(0.0);
+                                    ui.allocate_ui_with_layout(vec2(STRIP_INNER_WIDTH, 22.0), Layout::left_to_right(Align::Center), |ui| {
+                                        ui.spacing_mut().item_spacing.x = 4.0;
+                                        ui.add_space(lead);
+                                        let tip = if muted { tr!("Quitar silencio", "Unmute") } else { tr!("Silenciar", "Mute") };
+                                        ui.add_enabled_ui(live.is_some(), |ui| {
+                                            if mute_button(ui, muted).on_hover_text(tip).clicked() {
+                                                toggled = true;
+                                            }
+                                        });
+                                        if toggled {
+                                            muted = !muted;
+                                        }
+                                        let title = tr!("Filtros de audio · {}", "Audio Filters · {}", row.label);
+                                        if gear_button(ui).on_hover_text(title).clicked() {
+                                            open_filters = Some(row.id.clone());
+                                        }
+                                        if device_channel && live.is_some() {
+                                            // Device and Default/Disabled, as in Settings › Audio, without
+                                            // leaving the mixer. A session keeps the inputs it started with,
+                                            // so while one runs the picker is disabled.
+                                            let menu = ui
+                                                .add_enabled_ui(!busy, |ui| {
+                                                    tool_menu(ui, Tool::Dots, |ui| {
+                                                        if ui.selectable_label(row.device.is_none(), tr!("(Por defecto)", "Default")).clicked() {
+                                                            picked = Some((row.id.clone(), None, true));
+                                                            ui.close();
+                                                        }
+                                                        if ui.selectable_label(!row.enabled, tr!("Deshabilitado", "Disabled")).clicked() {
+                                                            picked = Some((row.id.clone(), row.device.clone(), false));
+                                                            ui.close();
+                                                        }
+                                                        ui.separator();
+                                                        for d in &row.devices {
+                                                            let selected = row.device.as_deref() == Some(d.id.as_str());
+                                                            if ui.selectable_label(selected, &d.name).clicked() {
+                                                                picked = Some((row.id.clone(), Some(d.id.clone()), true));
+                                                                ui.close();
+                                                            }
+                                                        }
+                                                    })
+                                                })
+                                                .inner
+                                                .response;
+                                            if busy {
+                                                menu.on_disabled_hover_text(tr!(
+                                                    "Detén la grabación y el búfer de repetición para cambiar estos ajustes.",
+                                                    "Stop recording and the replay buffer to change these settings."
+                                                ));
+                                            } else {
+                                                menu.on_hover_text(tr!("Dispositivo de audio", "Audio device"));
+                                            }
+                                        }
+                                    });
+                                    if device_channel && live.is_none() {
+                                        // Disabled, one click from working: the default device, or the
+                                        // one it had before it was turned off.
+                                        let enable = ui.add_enabled(!busy, Button::new(tr!("Habilitar", "Enable")).small());
+                                        if enable.clicked() {
+                                            picked = Some((row.id.clone(), row.device.clone(), true));
+                                        }
+                                        if busy {
+                                            enable.on_disabled_hover_text(tr!(
+                                                "Detén la grabación y el búfer de repetición para cambiar estos ajustes.",
+                                                "Stop recording and the replay buffer to change these settings."
+                                            ));
                                         }
                                     }
-                                })
-                            })
-                            .inner
-                            .response;
-                        if busy {
-                            menu.on_disabled_hover_text(tr!(
-                                "Detén la grabación y el búfer de repetición para cambiar estos ajustes.",
-                                "Stop recording and the replay buffer to change these settings."
-                            ));
-                        } else {
-                            menu.on_hover_text(tr!("Dispositivo de audio", "Audio device"));
-                        }
-                    } else {
-                        // Disabled, one click from working: the default device, or the one it
-                        // had before it was turned off.
-                        let enable = ui.add_enabled(!busy, Button::new(tr!("Habilitar", "Enable")).small());
-                        if enable.clicked() {
-                            picked = Some((row.id.clone(), row.device.clone(), true));
-                        }
-                        if busy {
-                            enable.on_disabled_hover_text(tr!(
-                                "Detén la grabación y el búfer de repetición para cambiar estos ajustes.",
-                                "Stop recording and the replay buffer to change these settings."
-                            ));
-                        }
-                    }
-                }
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.label(RichText::new(vol_db_text).monospace().color(TEXT));
-                    if let Some(e) = live.and_then(|input| input.error()) {
-                        ui.label(RichText::new("Error").small().color(RED)).on_hover_text(e);
-                    }
-                    if row.not_running {
-                        ui.label(RichText::new(tr!("(no se está ejecutando)", "(not running)")).small().color(TEXT_SECONDARY));
-                    }
-                    if row.id == ChannelId::Mic && mic_warning {
-                        ui.label(RichText::new(tr!("Mic silenciado mientras hablas", "Mic muted while talking")).small().color(AMBER))
-                            .on_hover_text(tr!("Mic/Aux está silenciado pero capta tu voz. Quita el silencio para que se te oiga.", "Mic/Aux is muted but picks up your voice. Unmute it to be heard."));
-                    }
-                    // What is on, in short: filters, monitoring, the tracks besides Track 1.
-                    if row.settings.monitor.monitored() {
-                        badge(ui, "MON", ACCENT_BRIGHT).on_hover_text(row.settings.monitor.label());
-                    }
-                    if row.settings.filters.any() {
-                        badge(ui, "FX", ACCENT_BRIGHT).on_hover_text(tr!("Filtros activos", "Filters on"));
-                    }
-                    if multi_track && row.settings.tracks != crate::audio::TrackMask::default() {
-                        let tracks: String = (0..TRACKS).filter(|&t| row.settings.tracks.has(t)).map(|t| (t + 1).to_string()).collect();
-                        badge(ui, &format!("T{tracks}"), TEXT_SECONDARY).on_hover_text(tr!("Pistas de audio", "Audio Tracks"));
+                                    if let Some(input) = live
+                                        && (changed || toggled)
+                                    {
+                                        input.set_gain(channel_gain(volume, muted || waiting));
+                                    }
+                                });
+                            });
+                        self.set_volume(&row.id, volume, muted);
                     }
                 });
             });
-
-            let meter_state = &mut self.meters[i];
-            if let Some(input) = live {
-                let gain = channel_gain(volume, muted || waiting);
-                let (pl, pr) = input.stereo_peaks();
-                meter_state.update([pl * gain, pr * gain], dt);
-            } else {
-                *meter_state = ChannelMeter::default();
-            }
-            let shown = *meter_state;
-            meter(ui, shown.db, shown.peak_db, muted || waiting || live.is_none());
-            ui.horizontal(|ui| {
-                let width = (ui.available_width() - 68.0).max(60.0);
-                if let Some(input) = live {
-                    let changed = volume_slider(ui, &mut volume, muted, width);
-                    let tip = if muted { tr!("Quitar silencio", "Unmute") } else { tr!("Silenciar", "Mute") };
-                    let toggled = mute_button(ui, muted).on_hover_text(tip).clicked();
-                    if toggled {
-                        muted = !muted;
-                    }
-                    if changed || toggled {
-                        input.set_gain(channel_gain(volume, muted || waiting));
-                    }
-                } else {
-                    ui.add_enabled_ui(false, |ui| {
-                        volume_slider(ui, &mut volume, muted, width);
-                        mute_button(ui, muted);
-                    });
-                }
-                let title = tr!("Filtros de audio · {}", "Audio Filters · {}", row.label);
-                if gear_button(ui).on_hover_text(title).clicked() {
-                    open_filters = Some(row.id.clone());
-                }
-            });
-            // Channels apart by a hairline, as the strips of a console.
-            ui.add_space(4.0);
-            let y = ui.cursor().min.y;
-            ui.painter().hline(ui.max_rect().x_range(), y, Stroke::new(1.0, HAIRLINE));
-            ui.add_space(5.0);
-            self.set_volume(&row.id, volume, muted);
-        }
         if let Some((channel, device, enabled)) = picked {
             match channel {
                 ChannelId::Desktop => {

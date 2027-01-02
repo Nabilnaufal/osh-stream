@@ -266,12 +266,13 @@ impl App {
     /// Tells the session what to draw when the scene changed (an item moved, a text file changed…).
     pub(super) fn push_composition(&mut self, ctx: &egui::Context) {
         self.sync_browsers();
+        let browser_frame_changed = self.scene_ui.browsers.take_frame_changes();
         if self.shown_session().is_none() {
             self.scene_ui.pushed = None;
             return;
         }
         let composition = self.build_composition();
-        if self.scene_ui.pushed.as_ref() != Some(&composition) {
+        if browser_frame_changed || self.scene_ui.pushed.as_ref() != Some(&composition) {
             if let Some(session) = self.shown_session() {
                 session.set_composition(composition.clone(), None);
             }

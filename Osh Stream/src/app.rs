@@ -6,6 +6,7 @@
 //! DESIGN.md). Scenes and their layers are in `scene_ui`.
 
 mod audio_ui;
+mod chat_ui;
 mod font_ui;
 mod output_ui;
 mod phone_pro_ui;
@@ -428,6 +429,8 @@ pub struct App {
     tiktok_state: TikTokState,
     /// TikTok's LIVE topics and games, and reading them.
     tiktok_ui: tiktok_ui::TikTokUi,
+    /// The TikTok LIVE chat panel on the right of the preview.
+    chat_ui: chat_ui::ChatUi,
     /// The Profile menu's dialogs.
     profile_ui: profile_ui::ProfileUi,
     /// The Font Browser of text layers.
@@ -542,6 +545,7 @@ impl App {
             tiktok_end: None,
             tiktok_state: TikTokState::Idle,
             tiktok_ui: Default::default(),
+            chat_ui: Default::default(),
             profile_ui: Default::default(),
             font_ui: Default::default(),
             tiktok_then_stream: false,
@@ -1287,6 +1291,8 @@ impl App {
         if self.tiktok_end.is_some() {
             return;
         }
+        // The chat reader shares the TikTok Edge profile with the room-end job.
+        self.chat_ui.reset();
         self.tiktok_end = Some(tiktok::EndJob::start(ctx.clone()));
         self.set_status(
             tr!("Cerrando el LIVE de TikTok…", "Ending the TikTok LIVE…"),
@@ -1673,6 +1679,7 @@ impl App {
             }
         }
         self.poll_tiktok(ctx);
+        self.poll_chat(ctx);
         self.split_upkeep(ctx);
         self.upscale_upkeep(ctx);
         if let Some(e) = self.hotkeys.as_ref().and_then(GlobalHotkeys::take_error) {
@@ -1976,6 +1983,7 @@ impl App {
         if self.tiktok_job.is_some() {
             return;
         }
+        self.chat_ui.stop();
         // The previous room is still being closed in Edge; one browser at a time.
         if self.tiktok_end.is_some() {
             self.set_status(
@@ -2129,6 +2137,34 @@ impl App {
             }
             self.start_streaming(ctx);
         }
+    }
+
+    /// The room link of the live just created, when there is one.
+    fn tiktok_share_url(&self) -> Option<String> {
+        match &self.tiktok_state {
+            TikTokState::Ready { room, .. } => room.share_url.clone(),
+            _ => None,
+        }
+    }
+
+    /// Keeps the TikTok LIVE chat panel in step with the stream: reads the chat while a TikTok
+    /// LIVE streams with the panel on, and lets the other TikTok browser jobs go first.
+    fn poll_chat(&mut self, ctx: &egui::Context) {
+        self.chat_ui.poll();
+        if self.config.stream.service != StreamService::TikTokLive || !self.is_streaming() {
+            self.chat_ui.reset();
+            return;
+        }
+        if !self.config.tiktok_chat_panel {
+            self.chat_ui.stop();
+            return;
+        }
+        if self.tiktok_job.is_some() || self.tiktok_end.is_some() || self.tiktok_ui.busy() {
+            self.chat_ui.stop();
+            return;
+        }
+        let share = self.tiktok_share_url();
+        self.chat_ui.start_for_live(share.as_deref(), ctx);
     }
 
     /// The TikTok block's texts and state, for the settings page.
@@ -2423,6 +2459,9 @@ impl App {
             });
             ui.menu_button(tr!("Ver", "View"), |ui| {
                 if ui.checkbox(&mut self.stream_ui.stats_open, tr!("Estadísticas", "Stats")).clicked() {
+                    ui.close();
+                }
+                if ui.checkbox(&mut self.config.tiktok_chat_panel, tr!("Chat en vivo de TikTok", "TikTok LIVE Chat")).clicked() {
                     ui.close();
                 }
                 if ui.button(tr!("Duplicación del teléfono (Android y iOS)…", "Phone Mirroring (Android & iOS)…")).clicked() {
@@ -2993,6 +3032,7 @@ impl App {
             decision = Some(false);
         }
         if refresh_catalog {
+            self.chat_ui.stop();
             self.tiktok_ui.refresh(ctx);
         }
         if let Some(action) = tiktok_action {
@@ -3651,6 +3691,20 @@ impl eframe::App for App {
                 .resizable(false)
                 .exact_size(DOCK_HEIGHT)
                 .show(ui, |ui| self.docks(ui));
+            if self.config.tiktok_chat_panel {
+                let chat_frame = egui::Frame::new().fill(SURFACE).inner_margin(Margin::ZERO);
+                let reconnect = egui::Panel::right("tiktok_chat")
+                    .frame(chat_frame)
+                    .show_separator_line(true)
+                    .resizable(false)
+                    .exact_size(chat_ui::PANEL_WIDTH)
+                    .show(ui, |ui| self.chat_ui.show(ui))
+                    .inner;
+                if reconnect {
+                    let share = self.tiktok_share_url();
+                    self.chat_ui.reconnect(share.as_deref(), &ctx);
+                }
+            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(VOID).inner_margin(Margin::ZERO))
                 .show(ui, |ui| {
@@ -3678,6 +3732,7 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.chat_ui.stop();
         #[cfg(windows)]
         crate::platform::sys::stop_show_requests();
         if self.window_place.is_some() {
@@ -3820,31 +3875,32 @@ fn typed_output_dir(typed: PathBuf, previous: &Path) -> PathBuf {
     if typed.is_absolute() { typed } else { previous.to_owned() }
 }
 
-/// The volume sliders' handle, a little smaller than egui's (9.6 at this height).
+/// The volume faders' handle, a little smaller than egui's (9.6 at this height).
 const VOLUME_HANDLE_RADIUS: f32 = 7.0;
 
-/// A mixer volume slider `width` wide: 100 % in the middle, up to +12 dB for a quiet source, with
-/// a mark at 100 %. Drawn here rather than with egui's slider, which jumps to any click: this one
-/// moves only when dragged by its handle, so a stray click changes nothing, and a double click
-/// goes back to 100 %. Only the handle lights up, under the pointer or dragged; the cursor stays
-/// the same. With focus (Tab) the arrow keys step it. Whether it changed.
-fn volume_slider(ui: &mut egui::Ui, volume: &mut f32, muted: bool, width: f32) -> bool {
+/// A vertical mixer volume fader `width` wide and `height` tall: 100 % in the middle, up to +12 dB
+/// for a quiet source, with a mark at 100 %. Drawn here rather than with egui's slider, which
+/// jumps to any click: this one moves only when dragged by its handle, so a stray click changes
+/// nothing, and a double click goes back to 100 %. Only the handle lights up, under the pointer
+/// or dragged; the cursor stays the same. With focus (Tab) the arrow keys step it. Whether it
+/// changed.
+fn volume_fader(ui: &mut egui::Ui, volume: &mut f32, muted: bool, width: f32, height: f32) -> bool {
     const STEP: f32 = 0.05;
     let old = *volume;
-    let (rect, mut response) = ui.allocate_exact_size(vec2(width, ui.spacing().interact_size.y), egui::Sense::click_and_drag());
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click_and_drag());
     let radius = VOLUME_HANDLE_RADIUS;
-    let track = rect.left() + radius..=rect.right() - radius;
-    let handle_x = |v: f32| egui::remap_clamp(v, 0.0..=MAX_VOLUME, track.clone());
+    let track = rect.bottom() - radius..=rect.top() + radius;
+    let handle_y = |v: f32| egui::remap_clamp(v, 0.0..=MAX_VOLUME, track.clone());
 
     // Where the handle was taken, from its center, kept for the drag; none if taken beside it.
     let grab_id = response.id.with("grab");
     if response.drag_started() {
-        let offset = ui.input(|i| i.pointer.press_origin()).map(|p| p.x - handle_x(old)).filter(|o| o.abs() <= radius + 2.0);
+        let offset = ui.input(|i| i.pointer.press_origin()).map(|p| p.y - handle_y(old)).filter(|o| o.abs() <= radius + 2.0);
         ui.data_mut(|d| d.insert_temp(grab_id, offset));
     }
     let grab = ui.data(|d| d.get_temp::<Option<f32>>(grab_id)).flatten().filter(|_| response.dragged());
     if let (Some(offset), Some(p)) = (grab, response.interact_pointer_pos()) {
-        *volume = egui::remap_clamp(p.x - offset, track.clone(), 0.0..=MAX_VOLUME);
+        *volume = egui::remap_clamp(p.y - offset, track.clone(), 0.0..=MAX_VOLUME);
     }
     if response.drag_stopped() {
         ui.data_mut(|d| d.remove::<Option<f32>>(grab_id));
@@ -3854,9 +3910,9 @@ fn volume_slider(ui: &mut egui::Ui, volume: &mut f32, muted: bool, width: f32) -
     }
     if response.has_focus() {
         // The arrows step the volume instead of moving the focus.
-        let filter = egui::EventFilter { horizontal_arrows: true, ..Default::default() };
+        let filter = egui::EventFilter { vertical_arrows: true, ..Default::default() };
         ui.memory_mut(|m| m.set_focus_lock_filter(response.id, filter));
-        let steps = ui.input(|i| i.num_presses(egui::Key::ArrowRight) as f32 - i.num_presses(egui::Key::ArrowLeft) as f32);
+        let steps = ui.input(|i| i.num_presses(egui::Key::ArrowUp) as f32 - i.num_presses(egui::Key::ArrowDown) as f32);
         if steps != 0.0 {
             // On whole steps, so that 100 % stays exactly 100 %.
             *volume = ((*volume / STEP).round() + steps).clamp(0.0, MAX_VOLUME / STEP) * STEP;
@@ -3867,19 +3923,20 @@ fn volume_slider(ui: &mut egui::Ui, volume: &mut f32, muted: bool, width: f32) -
     }
     response.widget_info(|| egui::WidgetInfo::slider(true, f64::from(*volume), ""));
 
-    let x = handle_x(*volume);
-    let on_handle = response.hover_pos().is_some_and(|p| (p.x - x).abs() <= radius + 2.0);
+    let y = handle_y(*volume);
+    let on_handle = response.hover_pos().is_some_and(|p| (p.y - y).abs() <= radius + 2.0);
     if ui.is_rect_visible(rect) {
         let painter = ui.painter();
         let corner = ui.visuals().widgets.inactive.corner_radius;
-        let y = rect.center().y;
-        // The mark first, so it shows above and below the rail and the handle covers it.
-        painter.line_segment([pos2(rect.center().x, y - radius), pos2(rect.center().x, y + radius)], Stroke::new(1.0, HAIRLINE_STRONG));
+        let x = rect.center().x;
+        // The mark first, so it shows beside the rail and the handle covers it.
+        let mark_y = handle_y(1.0);
+        painter.line_segment([pos2(x - radius, mark_y), pos2(x + radius, mark_y)], Stroke::new(1.0, HAIRLINE_STRONG));
         let rail_radius = ui.spacing().slider_rail_height / 2.0;
-        let rail = Rect::from_min_max(pos2(rect.left(), y - rail_radius), pos2(rect.right(), y + rail_radius));
+        let rail = Rect::from_min_max(pos2(x - rail_radius, rect.top()), pos2(x + rail_radius, rect.bottom()));
         painter.rect_filled(rail, corner, BASE);
         painter.rect_stroke(rail, corner, Stroke::new(1.0, HAIRLINE), egui::StrokeKind::Outside);
-        painter.rect_filled(Rect::from_min_max(rail.min, pos2(x, rail.max.y)), corner, if muted { TEXT_FAINT } else { ACCENT });
+        painter.rect_filled(Rect::from_min_max(pos2(rail.left(), y), pos2(rail.right(), rail.bottom())), corner, if muted { TEXT_FAINT } else { ACCENT });
         let lit = grab.is_some() || on_handle || response.has_focus();
         let (fill, stroke, grow) = if lit { (TEXT, Stroke::new(1.5, ACCENT_BRIGHT), 1.0) } else { (TEXT, Stroke::new(1.0, BASE), 0.0) };
         painter.circle(pos2(x, y), radius + grow, fill, stroke);
@@ -3997,36 +4054,36 @@ fn list_row(ui: &mut egui::Ui, text: &str) -> egui::Response {
     response.on_hover_text(format!("{text}\n{}", tr!("Clic derecho para ver sus opciones", "Right-click for its options")))
 }
 
-/// Stereo volume meter, read like an instrument: two bars with dimmed colour zones, peak hold,
-/// reference marks at -20 and -9 dB and a 0 dB line, and the dB scale under them.
-fn meter(ui: &mut egui::Ui, db: [f32; 2], peak_db: [f32; 2], muted: bool) {
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 20.0), Sense::hover());
-    let bars_top = rect.top();
-    let bar_h = 4.0;
-    let gap = 1.0;
-    let bars_bottom = bars_top + bar_h * 2.0 + gap;
+/// Vertical stereo volume meter, read like an instrument: two bars with dimmed colour zones,
+/// peak hold, and reference marks at -20 and -9 dB and a 0 dB line.
+fn meter(ui: &mut egui::Ui, db: [f32; 2], peak_db: [f32; 2], muted: bool, height: f32) {
+    let width = 14.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let painter = ui.painter();
-    let x_of = |db: f32| rect.left() + width * ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+    let bar_w = 5.0;
+    let gap = 2.0;
+    let left = rect.left() + (width - (bar_w * 2.0 + gap)) * 0.5;
+    let y_of = |db: f32| rect.bottom() - height * ((db + 60.0) / 60.0).clamp(0.0, 1.0);
     let zones = if muted {
         [(-60.0, -20.0, RAISED, TEXT_FAINT), (-20.0, -9.0, RAISED, TEXT_FAINT), (-9.0, 0.0, RAISED, TEXT_FAINT)]
     } else {
         [(-60.0, -20.0, GREEN_DIM, GREEN), (-20.0, -9.0, AMBER_WASH, AMBER), (-9.0, 0.0, RED_WASH, RED)]
     };
     for ch in 0..2 {
-        let y0 = bars_top + ch as f32 * (bar_h + gap);
-        let bar = Rect::from_min_size(pos2(rect.left(), y0), vec2(width, bar_h));
-        let level = x_of(db[ch]);
+        let x0 = left + ch as f32 * (bar_w + gap);
+        let bar = Rect::from_min_max(pos2(x0, rect.top()), pos2(x0 + bar_w, rect.bottom()));
+        let level = y_of(db[ch]);
         for (from, to, dim, lit) in zones {
             // A pixel between zones, as on a hardware meter's segments.
-            let zone = Rect::from_x_y_ranges(x_of(from)..=x_of(to) - 1.0, bar.y_range());
+            let zone = Rect::from_x_y_ranges(bar.x_range(), y_of(to)..=y_of(from) - 1.0);
             painter.rect_filled(zone, 1, dim);
-            if level > zone.left() {
-                painter.rect_filled(Rect::from_x_y_ranges(zone.left()..=level.min(zone.right()), bar.y_range()), 1, lit);
+            if level < zone.bottom() {
+                let top = level.max(zone.top());
+                painter.rect_filled(Rect::from_x_y_ranges(bar.x_range(), top..=zone.bottom()), 1, lit);
             }
         }
         if !muted && peak_db[ch] > -60.0 {
-            let px = x_of(peak_db[ch]).clamp(bar.left() + 1.0, bar.right() - 1.0);
+            let py = y_of(peak_db[ch]).clamp(bar.top() + 1.0, bar.bottom() - 1.0);
             let peak_color = if peak_db[ch] >= -9.0 {
                 RED
             } else if peak_db[ch] >= -20.0 {
@@ -4034,23 +4091,13 @@ fn meter(ui: &mut egui::Ui, db: [f32; 2], peak_db: [f32; 2], muted: bool) {
             } else {
                 GREEN
             };
-            painter.line_segment([pos2(px, bar.top()), pos2(px, bar.bottom())], Stroke::new(2.0, peak_color));
+            painter.line_segment([pos2(bar.left(), py), pos2(bar.right(), py)], Stroke::new(2.0, peak_color));
         }
     }
-    // The zones' edges run through both bars and the scale; 0 dB is the brightest.
+    // The zones' edges run across both bars; 0 dB is the brightest.
     for (mark, color) in [(-20.0, HAIRLINE_STRONG), (-9.0, HAIRLINE_STRONG), (0.0, TEXT_SECONDARY)] {
-        let x = x_of(mark) - if mark == 0.0 { 0.5 } else { 0.0 };
-        painter.line_segment([pos2(x, bars_top - 1.0), pos2(x, bars_bottom + 3.0)], Stroke::new(1.0, color));
-    }
-    for tick in [-60, -50, -40, -30, -20, -10, 0] {
-        let x = x_of(tick as f32);
-        painter.line_segment([pos2(x, bars_bottom + 1.0), pos2(x, bars_bottom + 3.0)], Stroke::new(1.0, TEXT_FAINT));
-        let align = match tick {
-            -60 => Align2::LEFT_TOP,
-            0 => Align2::RIGHT_TOP,
-            _ => Align2::CENTER_TOP,
-        };
-        painter.text(pos2(x, bars_bottom + 3.0), align, tick.to_string(), FontId::monospace(8.5), TEXT_SECONDARY);
+        let y = y_of(mark) - if mark == 0.0 { 0.5 } else { 0.0 };
+        painter.line_segment([pos2(rect.left(), y), pos2(rect.right(), y)], Stroke::new(1.0, color));
     }
 }
 
@@ -4698,6 +4745,7 @@ mod tests {
             tiktok_end: None,
             tiktok_state: TikTokState::Idle,
             tiktok_ui: Default::default(),
+            chat_ui: Default::default(),
             profile_ui: Default::default(),
             font_ui: Default::default(),
             tiktok_then_stream: false,
@@ -5440,6 +5488,40 @@ mod tests {
     }
 
     #[test]
+    fn the_tiktok_chat_panel_fits_a_small_window_in_every_language() {
+        let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
+        for language in Language::ALL {
+            i18n::set(language);
+            let app = test_app();
+            let ctx = egui::Context::default();
+            apply_theme(&ctx);
+            let size = vec2(900.0, 620.0);
+            let mut shapes = Vec::new();
+            for _ in 0..3 {
+                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
+                let mut output = ctx.run_ui(input, |ui| {
+                    egui::Panel::right("tiktok_chat_fit").resizable(false).exact_size(chat_ui::PANEL_WIDTH).show(ui, |ui| app.chat_ui.show(ui));
+                });
+                output.textures_delta.clear();
+                shapes = output.shapes;
+            }
+            let mut pending: Vec<egui::Shape> = shapes.into_iter().map(|c| c.shape).collect();
+            while let Some(shape) = pending.pop() {
+                match shape {
+                    egui::Shape::Vec(inner) => pending.extend(inner),
+                    egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
+                        let rect = text.visual_bounding_rect();
+                        assert!(rect.left() >= -1.0 && rect.right() <= size.x + 1.0, "{language:?}: {:?} leaves the window at {rect:?}", text.galley.text());
+                        assert!(!text.galley.elided, "{language:?}: {:?} is cut", text.galley.text());
+                    }
+                    _ => {}
+                }
+            }
+        }
+        i18n::set(Language::Spanish);
+    }
+
+    #[test]
     fn scenes_are_switched_with_their_source_and_webcam() {
         let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
         let mut app = test_app();
@@ -6129,28 +6211,28 @@ mod tests {
     }
 
     #[test]
-    fn the_volume_slider_moves_only_when_dragged_by_its_handle() {
+    fn the_volume_fader_moves_only_when_dragged_by_its_handle() {
         let ctx = egui::Context::default();
         let mut time = 0.0;
         let mut volume = 1.0;
-        // One frame with these events; returns where the slider is.
+        // One frame with these events; returns where the fader is.
         let mut frame = |events: Vec<egui::Event>, volume: &mut f32| {
             time += 0.05;
             let input = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 100.0))),
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(400.0, 300.0))),
                 time: Some(time),
                 events,
                 ..Default::default()
             };
             let mut rect = Rect::NOTHING;
             let mut output = ctx.run_ui(input, |ui| {
-                volume_slider(ui, volume, false, 200.0);
+                volume_fader(ui, volume, false, 26.0, 200.0);
                 rect = ui.min_rect();
             });
             output.textures_delta.clear(); // no renderer
             // Where the handle is drawn.
             let handle = output.shapes.iter().find_map(|c| match &c.shape {
-                egui::Shape::Circle(circle) => Some(circle.center.x),
+                egui::Shape::Circle(circle) => Some(circle.center.y),
                 _ => None,
             });
             (rect, handle.unwrap_or(f32::NAN))
@@ -6165,9 +6247,9 @@ mod tests {
         }
 
         let (rect, at_100) = frame(vec![], &mut volume);
-        assert!((at_100 - rect.center().x).abs() < 0.5, "100 % is drawn in the middle");
+        assert!((at_100 - rect.center().y).abs() < 0.5, "100 % is drawn in the middle");
         // A click on the rail beside the handle changes nothing, not even for a frame while held.
-        let beside = pos2(rect.left() + rect.width() * 0.85, rect.center().y);
+        let beside = pos2(rect.center().x, rect.top() + rect.height() * 0.15);
         frame(vec![egui::Event::PointerMoved(beside)], &mut volume);
         for (events, when) in [(vec![button(beside, true)], "pressed"), (vec![], "held"), (vec![button(beside, false)], "released")] {
             let (_, drawn) = frame(events, &mut volume);
@@ -6175,23 +6257,23 @@ mod tests {
             assert_eq!(drawn, at_100, "{when} beside the handle, the handle is drawn where it was");
         }
 
-        // Taken a little right of its center and dragged 50 points: it moves 50 points, no jump.
-        let handle = rect.center() + vec2(3.0, 0.0);
+        // Taken a little below its center and dragged up 50 points: it moves 50 points, no jump.
+        let handle = rect.center() + vec2(0.0, 3.0);
         frame(vec![egui::Event::PointerMoved(handle)], &mut volume);
         frame(vec![button(handle, true)], &mut volume);
-        frame(vec![egui::Event::PointerMoved(handle + vec2(20.0, 0.0))], &mut volume);
-        frame(vec![egui::Event::PointerMoved(handle + vec2(50.0, 0.0))], &mut volume);
-        frame(vec![button(handle + vec2(50.0, 0.0), false)], &mut volume);
-        let track = rect.width() - 2.0 * VOLUME_HANDLE_RADIUS;
+        frame(vec![egui::Event::PointerMoved(handle - vec2(0.0, 20.0))], &mut volume);
+        frame(vec![egui::Event::PointerMoved(handle - vec2(0.0, 50.0))], &mut volume);
+        frame(vec![button(handle - vec2(0.0, 50.0), false)], &mut volume);
+        let track = rect.height() - 2.0 * VOLUME_HANDLE_RADIUS;
         let dragged = 1.0 + 50.0 / track * MAX_VOLUME;
         assert!((volume - dragged).abs() < 0.01, "dragged to {volume}, expected {dragged}");
 
         // Pressed beside the handle and dragged: nothing either.
-        let start = pos2(rect.left() + rect.width() * 0.1, rect.center().y);
+        let start = pos2(rect.center().x, rect.top() + rect.height() * 0.1);
         frame(vec![egui::Event::PointerMoved(start)], &mut volume);
         frame(vec![button(start, true)], &mut volume);
-        frame(vec![egui::Event::PointerMoved(start + vec2(40.0, 0.0))], &mut volume);
-        frame(vec![button(start + vec2(40.0, 0.0), false)], &mut volume);
+        frame(vec![egui::Event::PointerMoved(start - vec2(0.0, 40.0))], &mut volume);
+        frame(vec![button(start - vec2(0.0, 40.0), false)], &mut volume);
         assert!((volume - dragged).abs() < 0.01, "a drag from beside the handle moved it to {volume}");
 
         // A double click anywhere on it goes back to 100 %.
@@ -6199,16 +6281,16 @@ mod tests {
         click(&mut frame, start, &mut volume);
         assert_eq!(volume, 1.0, "a double click goes back to 100 %");
 
-        // Reached with Tab, the right arrow steps it up.
+        // Reached with Tab, the up arrow steps it up.
         let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
-        let right = key(egui::Key::ArrowRight);
+        let up = key(egui::Key::ArrowUp);
         frame(vec![key(egui::Key::Tab)], &mut volume);
-        frame(vec![right.clone()], &mut volume);
-        frame(vec![right], &mut volume);
+        frame(vec![up.clone()], &mut volume);
+        frame(vec![up], &mut volume);
         assert!((volume - 1.1).abs() < 1e-4, "two steps up: {volume}");
-        let left = key(egui::Key::ArrowLeft);
-        frame(vec![left.clone()], &mut volume);
-        frame(vec![left], &mut volume);
+        let down = key(egui::Key::ArrowDown);
+        frame(vec![down.clone()], &mut volume);
+        frame(vec![down], &mut volume);
         assert_eq!(volume, 1.0, "two steps down again: exactly 100 %");
     }
 

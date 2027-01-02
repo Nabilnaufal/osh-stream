@@ -6,6 +6,22 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.7] - 2027-01-02
+
+### Added
+
+- TikTok LIVE chat panel with stable per-user colours, reconnect support, and translations.
+- Vertical OBS-style audio mixer strips and Windows-style titlebar controls.
+- Purple application theme and persisted TikTok chat-panel setting.
+
+### Fixed
+
+- Browser Source frames now republish the active composition whenever a browser page produces a
+  new screencast frame, so animated overlays such as Gamepad Viewer keep moving instead of staying
+  on their first frame.
+- TikTok chat scraping no longer loses messages whose DOM nodes are temporarily only partially
+  rendered.
+
 ## [1.1.0] - 2026-12-15
 
 **Phone Mirroring** for Android and iPhone, in three modes, from View › Phone Mirroring (Android
