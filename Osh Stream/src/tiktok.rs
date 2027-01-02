@@ -420,7 +420,7 @@ mod win {
     /// lists are also asked for from the page. Nothing is assumed: only what TikTok sends is kept.
     pub(super) fn fetch_catalog(worker: &Worker<super::CatalogEvent>, child: &Arc<Mutex<Option<Child>>>) -> Result<TikTokCatalog, String> {
         let profile = profile_dir()?;
-        let port = open_browser(worker, &profile, child, EDGE_HOME, false)?;
+        let port = open_browser(worker, &profile, child, EDGE_HOME)?;
         let ws_url = page_socket(port)?;
         let mut cdp = Cdp::connect(&ws_url, worker.cancel.clone())?;
         let result = catalog_workflow(&mut cdp, worker);
@@ -509,7 +509,7 @@ mod win {
     ) -> Result<(), String> {
         worker.stage(Stage::Opening);
         let profile = profile_dir()?;
-        let port = open_browser(worker, &profile, child, EDGE_LOGIN, false)?;
+        let port = open_browser(worker, &profile, child, EDGE_LOGIN)?;
         let ws_url = page_socket(port)?;
         let mut cdp = Cdp::connect(&ws_url, worker.cancel.clone())?;
         let result = workflow(&mut cdp, worker, request);
@@ -528,7 +528,7 @@ mod win {
         let profile = profile_dir()?;
         // The profile still holds the account's cookies, so this is the same session that
         // created the room.
-        let port = open_browser(worker, &profile, child, EDGE_HOME, false)?;
+        let port = open_browser(worker, &profile, child, EDGE_HOME)?;
         let ws_url = page_socket(port)?;
         let mut cdp = Cdp::connect(&ws_url, worker.cancel.clone())?;
         let result = end_request(&mut cdp);
@@ -907,18 +907,11 @@ mod win {
         profile: &Path,
         child_slot: &Arc<Mutex<Option<Child>>>,
         start: &str,
-        headless: bool,
     ) -> Result<u16, String> {
         let port_file = profile.join("DevToolsActivePort");
-        if headless {
-            // A headless reader cannot share the profile with a visible TikTok window: close
-            // what still uses it, then start a fresh browser of our own.
-            close_profile_browsers(profile);
-            std::thread::sleep(Duration::from_millis(900));
-            let _ = fs::remove_file(&port_file);
-        } else if let Some(port) = read_live_port(&port_file) {
-            // A browser this profile already has open (a previous run, or a window the user
-            // left) is reused when it still answers; otherwise its stale port file is dropped.
+        // A browser this profile already has open (a previous run, or a window the user
+        // left) is reused when it still answers; otherwise its stale port file is dropped.
+        if let Some(port) = read_live_port(&port_file) {
             return Ok(port);
         } else {
             let _ = fs::remove_file(&port_file);
@@ -928,9 +921,9 @@ mod win {
             "Microsoft Edge was not found. Install Edge and try again.".to_owned()
         })?;
 
-        match launch(worker, &edge, profile, child_slot, start, headless) {
+        match launch(worker, &edge, profile, child_slot, start) {
             Ok(port) => return Ok(port),
-            Err(LaunchError::Cancelled) => return Err("Cancelled.".into()),
+            Err(LaunchError::Cancelled) => return Err("Login cancelled.".into()),
             Err(LaunchError::HandedOff) => {}
             Err(LaunchError::Other(error)) => return Err(error),
         }
@@ -941,9 +934,9 @@ mod win {
         close_profile_browsers(profile);
         std::thread::sleep(Duration::from_millis(900));
         let _ = fs::remove_file(&port_file);
-        match launch(worker, &edge, profile, child_slot, start, headless) {
+        match launch(worker, &edge, profile, child_slot, start) {
             Ok(port) => Ok(port),
-            Err(LaunchError::Cancelled) => Err("Cancelled.".into()),
+            Err(LaunchError::Cancelled) => Err("Login cancelled.".into()),
             Err(LaunchError::HandedOff) => Err(
                 "Edge would not open a window Osh Stream can control. Close any TikTok window it opened and try again."
                     .to_owned(),
@@ -966,7 +959,6 @@ mod win {
         profile: &Path,
         child_slot: &Arc<Mutex<Option<Child>>>,
         start: &str,
-        headless: bool,
     ) -> Result<u16, LaunchError> {
         let mut command = Command::new(edge);
         command
@@ -980,19 +972,9 @@ mod win {
             .arg("--disable-extensions")
             .arg("--disable-background-mode")
             .arg("--disable-sync")
-            .arg("--disable-features=msEdgeSidebarV2,msFeedback");
-        if headless {
-            command
-                .arg("--headless=new")
-                .arg("--mute-audio")
-                .arg("--window-size=1280,900")
-                .arg("--disable-blink-features=AutomationControlled")
-                .arg(start);
-        } else {
-            command
-                .arg("--window-size=620,860")
-                .arg(format!("--app={start}"));
-        }
+            .arg("--disable-features=msEdgeSidebarV2,msFeedback")
+            .arg("--window-size=620,860")
+            .arg(format!("--app={start}"));
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

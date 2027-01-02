@@ -6,6 +6,13 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.9] - 2027-01-02
+
+### Fixed
+
+- Restored the TikTok Edge browser startup flow to the stable pre-Chat behavior; LIVE sessions no
+  longer use headless-browser flags or automation-detection overrides.
+
 ## [1.1.8] - 2027-01-02
 
 ### Removed
