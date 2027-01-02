@@ -6,6 +6,14 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.1] - 2027-01-02
+
+### Fixed
+
+- Stop the TikTok RTMP stream and clear its expired key when TikTok rejects a heartbeat, instead
+  of leaving the UI stuck in a live state.
+- Propagate heartbeat errors from every 5-second anchor ping instead of silently ignoring them.
+
 ## [1.2.0] - 2027-01-02
 
 ### Fixed

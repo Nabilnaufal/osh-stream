@@ -694,7 +694,7 @@ mod win {
                 anchor_request(room, "4")?;
                 return Ok(());
             }
-            let _ = anchor_request(room, if living.load(Ordering::Acquire) { "2" } else { "1" });
+            anchor_request(room, if living.load(Ordering::Acquire) { "2" } else { "1" })?;
             std::thread::sleep(Duration::from_secs(5));
         }
     }

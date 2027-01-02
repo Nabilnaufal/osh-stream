@@ -2033,7 +2033,13 @@ impl App {
                 .to_owned(),
             ),
         };
+        let failed = matches!(&event, tiktok::EndEvent::Failed(_));
         self.tiktok_end = None;
+        // A rejected heartbeat means TikTok has already invalidated this room. Stop the RTMP
+        // client now instead of leaving the UI in a live state that can be started again.
+        if failed && self.is_streaming() {
+            self.discard_delay_and_stop(ctx);
+        }
         match event {
             tiktok::EndEvent::Ended => {
                 // A TikTok key belongs to one live: keeping it would only fail the next start.
@@ -2054,6 +2060,14 @@ impl App {
                 );
             }
             tiktok::EndEvent::Failed(error) => {
+                if self.config.stream.service == StreamService::TikTokLive {
+                    self.config.stream.key.clear();
+                    if let Some(dialog) = &mut self.settings {
+                        dialog.draft.stream.key.clear();
+                    }
+                }
+                self.tiktok_state = TikTokState::Failed(error.clone());
+                self.tiktok_then_stream = false;
                 self.set_status(tr!("TikTok: {}", "TikTok: {}", error), None, true);
             }
         }
