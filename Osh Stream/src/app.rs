@@ -1204,11 +1204,6 @@ impl App {
             return self.set_status(stream_ui::not_streamable(), None, true);
         }
         *stream = Some(client);
-        if self.config.stream.service == StreamService::TikTokLive
-            && let Some(live) = &self.tiktok_end
-        {
-            live.set_living();
-        }
         self.status = None;
         self.stream_ui.primary_error = None;
         // The other targets of the live, each on its own connection.
@@ -1307,6 +1302,17 @@ impl App {
             true,
         );
         ctx.request_repaint();
+    }
+
+    fn sync_tiktok_living(&self) {
+        if self.config.stream.service != StreamService::TikTokLive {
+            return;
+        }
+        let Some(live) = &self.tiktok_end else { return };
+        let RecState::Active { stream: Some(client), .. } = &self.rec else { return };
+        if client.status().state == StreamConnectionState::Live {
+            live.set_living();
+        }
     }
 
     /// Why files cannot go to the recordings folder, if they cannot.
@@ -2079,6 +2085,7 @@ impl App {
     /// the Start Streaming button asked for.
     fn poll_tiktok(&mut self, ctx: &egui::Context) {
         self.poll_tiktok_end(ctx);
+        self.sync_tiktok_living();
         self.tiktok_ui.poll();
         let mut events = Vec::new();
         let mut finished = false;

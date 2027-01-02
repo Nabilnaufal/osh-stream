@@ -397,6 +397,10 @@ pub fn http_post_form(url: &str, body: &str, headers: &[(&str, &str)]) -> Result
     use windows::core::HSTRING;
 
     let post = || -> windows::core::Result<String> {
+        init_com();
+        // TikTok gets the LIVE Studio User-Agent supplied by the caller, not the generic
+        // osh-stream User-Agent used by the other HTTP helpers.
+        let client = windows::Web::Http::HttpClient::new()?;
         let content = HttpStringContent::CreateFromString(&HSTRING::from(body))?;
         content.Headers()?.TryAppendWithoutValidation(
             &HSTRING::from("Content-Type"),
@@ -409,7 +413,7 @@ pub fn http_post_form(url: &str, body: &str, headers: &[(&str, &str)]) -> Result
         for (name, value) in headers {
             request.Headers()?.TryAppendWithoutValidation(&HSTRING::from(*name), &HSTRING::from(*value))?;
         }
-        let response = http_client()?.SendRequestAsync(&request)?.join()?;
+        let response = client.SendRequestAsync(&request)?.join()?;
         if !response.IsSuccessStatusCode()? {
             return Err(windows::core::Error::new(
                 windows::Win32::Foundation::E_FAIL,

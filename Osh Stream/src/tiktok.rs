@@ -246,6 +246,15 @@ pub struct Room {
     pub(crate) cookie: String,
     #[cfg(windows)]
     pub(crate) region: Option<String>,
+    #[cfg(windows)]
+    pub(crate) context: Arc<RequestContext>,
+}
+
+#[cfg(windows)]
+#[derive(Debug)]
+pub(crate) struct RequestContext {
+    pub timezone: String,
+    pub screen: Option<(u32, u32)>,
 }
 
 #[derive(Debug)]
@@ -407,7 +416,7 @@ mod win {
     use tungstenite::Message;
     use tungstenite::stream::MaybeTlsStream;
 
-    use super::{EndEvent, Event, Room, RoomRequest, Stage, TikTokCatalog, Worker};
+    use super::{EndEvent, Event, RequestContext, Room, RoomRequest, Stage, TikTokCatalog, Worker};
 
     const EDGE_LOGIN: &str = "https://www.tiktok.com/login";
     const WEBCAST_DEFAULT: &str = "https://webcast.tiktokv.com";
@@ -570,18 +579,22 @@ mod win {
     }
 
     fn cookie_header(cookies: &[Value]) -> String {
-        let mut values = Vec::new();
+        let mut values: Vec<(String, String)> = Vec::new();
         for cookie in cookies {
             let Some(name) = cookie.get("name").and_then(Value::as_str) else { continue };
             let Some(value) = cookie.get("value").and_then(Value::as_str) else { continue };
-            values.push(format!("{name}={value}"));
+            if let Some((_, current)) = values.iter_mut().find(|(current, _)| current == name) {
+                *current = value.to_owned();
+            } else {
+                values.push((name.to_owned(), value.to_owned()));
+            }
         }
-        if !values.iter().any(|value| value.starts_with("sessionid="))
+        if !values.iter().any(|(name, _)| name == "sessionid")
             && let Some(session) = cookie_value(cookies, "sessionid_ss")
         {
-            values.push(format!("sessionid={session}"));
+            values.push(("sessionid".to_owned(), session));
         }
-        values.join("; ")
+        values.into_iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ")
     }
 
     fn candidate_hosts(cookies: &[Value]) -> Vec<&'static str> {
@@ -643,16 +656,21 @@ mod win {
         form
     }
 
-    fn api_url(base: &str, path: &str, region: Option<&str>) -> String {
-        let timezone = std::env::var("TZ").unwrap_or_else(|_| "UTC".into());
+    fn api_url(base: &str, path: &str, region: Option<&str>, timezone: &str, screen: Option<(u32, u32)>) -> String {
         let mut params = vec![
             ("aid", "8311"), ("app_name", "tiktok_live_studio"), ("channel", "studio"),
             ("device_platform", "windows"), ("version_code", CLIENT_VERSION), ("webcast_sdk_version", "1380"),
             ("live_mode", "6"), ("language", "en"), ("app_language", "en"), ("webcast_language", "en"),
-            ("device_id", "0"), ("install_id", "0"), ("timezone_name", &timezone),
+            ("device_id", "0"), ("install_id", "0"), ("timezone_name", timezone),
             ("browser_language", "en"), ("browser_platform", "Win32"), ("browser_name", "Mozilla"),
             ("browser_version", BROWSER_VERSION),
         ];
+        let screen_width = screen.map(|(width, _)| width.to_string());
+        let screen_height = screen.map(|(_, height)| height.to_string());
+        if let (Some(width), Some(height)) = (&screen_width, &screen_height) {
+            params.push(("screen_width", width));
+            params.push(("screen_height", height));
+        }
         if let Some(region) = region {
             params.push(("priority_region", region));
         }
@@ -660,41 +678,63 @@ mod win {
     }
 
     fn api_headers<'a>(cookie: &'a str, region: Option<&'a str>, stub: &'a str) -> Vec<(&'a str, &'a str)> {
-        let mut headers = vec![("User-Agent", TIKTOK_UA), ("Accept", "application/json, text/plain, */*"), ("sdk_aid", "8311"), ("Referer", "https://www.tiktok.com/"), ("Cookie", cookie), ("x-ss-stub", stub)];
+        let mut headers = vec![
+            ("User-Agent", TIKTOK_UA),
+            ("Accept", "application/json, text/plain, */*"),
+            ("sdk_aid", "8311"),
+            ("Referer", "https://www.tiktok.com/"),
+            ("Cookie", cookie),
+            ("x-ss-stub", stub),
+        ];
         if let Some(region) = region {
             headers.push(("x-tt-store-region", region));
         }
         headers
     }
 
-    fn anchor_request(room: &Room, status: &str) -> Result<(), String> {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum AnchorReply {
+        Accepted,
+        Finished,
+        Ignored,
+    }
+
+    fn anchor_request(room: &Room, status: &str) -> Result<AnchorReply, String> {
         let form = form_encode(&[
             ("status".into(), status.into()),
             ("room_id".into(), room.room_id.clone()),
             ("stream_id".into(), room.stream_id.clone()),
         ]);
         let stub = crate::platform::sys::md5_hex(form.as_bytes())?;
-        let url = api_url(&room.api_base, "/webcast/room/ping/anchor/", room.region.as_deref());
+        let url = api_url(&room.api_base, "/webcast/room/ping/anchor/", room.region.as_deref(), &room.context.timezone, room.context.screen);
         let body = crate::platform::sys::http_post_form(&url, &form, &api_headers(&room.cookie, room.region.as_deref(), &stub))?;
         let value: Value = serde_json::from_str(&body).map_err(|_| format!("TikTok returned invalid heartbeat JSON: {}", short(&body)))?;
         let code = value.get("status_code").and_then(Value::as_i64).unwrap_or(-1);
-        if code != 0 && code != 4003150 {
-            return Err(format!("TikTok heartbeat rejected (code {code})"));
-        }
-        Ok(())
+        Ok(match code {
+            0 | 4003150 => AnchorReply::Accepted,
+            30003 | 30003001 => AnchorReply::Finished,
+            _ => AnchorReply::Ignored,
+        })
     }
 
     pub(super) fn run_anchor(worker: &Worker<EndEvent>, room: &Room, living: Arc<AtomicBool>, finish: Arc<AtomicBool>) -> Result<(), String> {
-        anchor_request(room, "1")?;
+        // LIVE Studio sends prepare first, then keeps the room alive on the five-second cadence.
+        // Do not send a second ping immediately: it can race the RTMP connection.
+        let _ = anchor_request(room, "1");
+        std::thread::sleep(Duration::from_secs(5));
         loop {
             if worker.cancelled() {
                 return Ok(());
             }
             if finish.load(Ordering::Acquire) {
-                anchor_request(room, "4")?;
+                let _ = anchor_request(room, "4");
                 return Ok(());
             }
-            anchor_request(room, if living.load(Ordering::Acquire) { "2" } else { "1" })?;
+            // Match LIVE Studio's behavior: retry transient/unknown replies instead of killing
+            // the session before the stream has had a chance to become living.
+            if let Ok(AnchorReply::Finished) = anchor_request(room, if living.load(Ordering::Acquire) { "2" } else { "1" }) {
+                return Err("TikTok reported that the LIVE room has finished.".to_owned());
+            }
             std::thread::sleep(Duration::from_secs(5));
         }
     }
@@ -720,7 +760,12 @@ mod win {
         let stub = crate::platform::sys::md5_hex(body.as_bytes())?;
         let mut last_error = None;
         for base in candidate_hosts(cookies) {
-            let url = api_url(base, "/webcast/room/create/", region.as_deref());
+            let timezone = eval_string(cdp, "Intl.DateTimeFormat().resolvedOptions().timeZone").unwrap_or_else(|_| "UTC".to_owned());
+            let screen = eval_string(cdp, "`${screen.width}x${screen.height}`").ok().and_then(|value| {
+                let (width, height) = value.split_once('x')?;
+                Some((width.parse().ok()?, height.parse().ok()?))
+            });
+            let url = api_url(base, "/webcast/room/create/", region.as_deref(), &timezone, screen);
             let headers = api_headers(&cookie, region.as_deref(), &stub);
             let body_text = match crate::platform::sys::http_post_form(&url, &body, &headers) {
                 Ok(body) => body,
@@ -732,7 +777,11 @@ mod win {
             if serde_json::from_str::<Value>(&body_text).ok().and_then(|v| v.get("status_code").and_then(Value::as_i64)) == Some(20003) {
                 continue;
             }
-            return parse_room_with_context(&body_text, base.to_owned(), cookie.clone(), region.clone()).map(Some);
+            let mut room = parse_room_with_context(&body_text, base.to_owned(), cookie.clone(), region.clone()).map(Some)?;
+            if let Some(room) = &mut room {
+                room.context = Arc::new(RequestContext { timezone, screen });
+            }
+            return Ok(room);
         }
         last_error.map_or(Ok(None), Err)
     }
@@ -854,6 +903,7 @@ mod win {
             api_base,
             cookie,
             region,
+            context: Arc::new(RequestContext { timezone: "UTC".to_owned(), screen: None }),
         })
     }
 
@@ -1305,7 +1355,7 @@ mod win {
 
     #[cfg(test)]
     mod tests {
-        use super::{candidate_hosts, form_encode, parse_end, parse_room, split_push_url};
+        use super::{candidate_hosts, cookie_header, form_encode, parse_end, parse_room, split_push_url};
         use serde_json::json;
 
         #[test]
@@ -1313,6 +1363,16 @@ mod win {
             assert_eq!(form_encode(&[("title".into(), "Push rank & chill".into())]), "title=Push%20rank%20%26%20chill");
             let cookies = vec![json!({"name": "tt-target-idc", "value": "ttp"})];
             assert_eq!(candidate_hosts(&cookies)[0], "https://webcast16-normal-useast5.tiktokv.us");
+        }
+
+        #[test]
+        fn sends_one_current_value_per_cookie_and_mirrors_sessionid_ss() {
+            let cookies = vec![
+                json!({"name": "sessionid_ss", "value": "old"}),
+                json!({"name": "sessionid_ss", "value": "new"}),
+                json!({"name": "store-country-code", "value": "us"}),
+            ];
+            assert_eq!(cookie_header(&cookies), "sessionid_ss=new; store-country-code=us; sessionid=new");
         }
 
         #[test]

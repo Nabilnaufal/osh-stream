@@ -6,6 +6,16 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.2] - 2027-01-02
+
+### Fixed
+
+- Align TikTok LIVE requests with the working LIVE Studio client: use the browser's timezone and
+  screen metadata, deduplicated cookies, and a single TikTok User-Agent.
+- Avoid duplicate `prepare` heartbeats and only switch to `living` after RTMP is actually connected.
+- Retry non-terminal heartbeat responses instead of treating TikTok's transient/unknown codes as a
+  new room failure.
+
 ## [1.2.1] - 2027-01-02
 
 ### Fixed
