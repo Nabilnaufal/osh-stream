@@ -1733,7 +1733,7 @@ dependencies = [
 
 [[package]]
 name = "osh-stream"
-version = "1.2.2"
+version = "1.2.3"
 dependencies = [
  "dirs",
  "eframe",

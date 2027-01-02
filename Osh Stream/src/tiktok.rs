@@ -590,9 +590,9 @@ mod win {
             }
         }
         if !values.iter().any(|(name, _)| name == "sessionid")
-            && let Some(session) = cookie_value(cookies, "sessionid_ss")
+            && let Some((_, session)) = values.iter().find(|(name, _)| name == "sessionid_ss")
         {
-            values.push(("sessionid".to_owned(), session));
+            values.push(("sessionid".to_owned(), session.clone()));
         }
         values.into_iter().map(|(name, value)| format!("{name}={value}")).collect::<Vec<_>>().join("; ")
     }

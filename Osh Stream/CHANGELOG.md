@@ -6,6 +6,12 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.2.3] - 2027-01-02
+
+### Fixed
+
+- Use the current `sessionid_ss` value when mirroring it to `sessionid` for TikTok requests.
+
 ## [1.2.2] - 2027-01-02
 
 ### Fixed
