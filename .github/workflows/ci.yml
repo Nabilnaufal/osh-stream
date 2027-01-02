@@ -37,10 +37,12 @@ jobs:
       - name: Test
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'cargo-test.log'
-          & cargo test --locked -- --nocapture 2>&1 | Tee-Object -FilePath $log
+          & cargo test --locked 2>&1 | Tee-Object -FilePath $log
           $code = $LASTEXITCODE
           if ($code -ne 0) {
-            Get-Content $log | Select-Object -Last 100 | ForEach-Object { Write-Output "::error title=cargo test output::$($_)" }
+            $tail = (Get-Content $log | Select-Object -Last 150) -join "`n"
+            $b64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($tail))
+            Write-Output "::error title=cargo test output::$b64"
           }
           exit $code
       - name: Clippy
