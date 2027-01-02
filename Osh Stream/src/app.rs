@@ -6,7 +6,6 @@
 //! DESIGN.md). Scenes and their layers are in `scene_ui`.
 
 mod audio_ui;
-mod chat_ui;
 mod font_ui;
 mod output_ui;
 mod phone_pro_ui;
@@ -429,8 +428,6 @@ pub struct App {
     tiktok_state: TikTokState,
     /// TikTok's LIVE topics and games, and reading them.
     tiktok_ui: tiktok_ui::TikTokUi,
-    /// The TikTok LIVE chat panel on the right of the preview.
-    chat_ui: chat_ui::ChatUi,
     /// The Profile menu's dialogs.
     profile_ui: profile_ui::ProfileUi,
     /// The Font Browser of text layers.
@@ -545,7 +542,6 @@ impl App {
             tiktok_end: None,
             tiktok_state: TikTokState::Idle,
             tiktok_ui: Default::default(),
-            chat_ui: Default::default(),
             profile_ui: Default::default(),
             font_ui: Default::default(),
             tiktok_then_stream: false,
@@ -1273,8 +1269,8 @@ impl App {
             others.into_iter().for_each(StreamClient::stop);
         });
         let last_output = recording.is_none() && !*replay;
-        // TikTok keeps the room listed after its ingest disappears: viewers get a frozen
-        // frame and can still chat. Ending the stream ends the room as well.
+        // TikTok keeps the room listed after its ingest disappears; ending the stream ends the
+        // room as well.
         if tiktok {
             self.end_tiktok_live(ctx);
         }
@@ -1291,8 +1287,6 @@ impl App {
         if self.tiktok_end.is_some() {
             return;
         }
-        // The chat reader shares the TikTok Edge profile with the room-end job.
-        self.chat_ui.reset();
         self.tiktok_end = Some(tiktok::EndJob::start(ctx.clone()));
         self.set_status(
             tr!("Cerrando el LIVE de TikTok…", "Ending the TikTok LIVE…"),
@@ -1679,7 +1673,6 @@ impl App {
             }
         }
         self.poll_tiktok(ctx);
-        self.poll_chat(ctx);
         self.split_upkeep(ctx);
         self.upscale_upkeep(ctx);
         if let Some(e) = self.hotkeys.as_ref().and_then(GlobalHotkeys::take_error) {
@@ -1983,7 +1976,6 @@ impl App {
         if self.tiktok_job.is_some() {
             return;
         }
-        self.chat_ui.stop();
         // The previous room is still being closed in Edge; one browser at a time.
         if self.tiktok_end.is_some() {
             self.set_status(
@@ -2145,26 +2137,6 @@ impl App {
             TikTokState::Ready { room, .. } => room.share_url.clone(),
             _ => None,
         }
-    }
-
-    /// Keeps the TikTok LIVE chat panel in step with the stream: reads the chat while a TikTok
-    /// LIVE streams with the panel on, and lets the other TikTok browser jobs go first.
-    fn poll_chat(&mut self, ctx: &egui::Context) {
-        self.chat_ui.poll();
-        if self.config.stream.service != StreamService::TikTokLive || !self.is_streaming() {
-            self.chat_ui.reset();
-            return;
-        }
-        if !self.config.tiktok_chat_panel {
-            self.chat_ui.stop();
-            return;
-        }
-        if self.tiktok_job.is_some() || self.tiktok_end.is_some() || self.tiktok_ui.busy() {
-            self.chat_ui.stop();
-            return;
-        }
-        let share = self.tiktok_share_url();
-        self.chat_ui.start_for_live(share.as_deref(), ctx);
     }
 
     /// The TikTok block's texts and state, for the settings page.
@@ -2459,9 +2431,6 @@ impl App {
             });
             ui.menu_button(tr!("Ver", "View"), |ui| {
                 if ui.checkbox(&mut self.stream_ui.stats_open, tr!("Estadísticas", "Stats")).clicked() {
-                    ui.close();
-                }
-                if ui.checkbox(&mut self.config.tiktok_chat_panel, tr!("Chat en vivo de TikTok", "TikTok LIVE Chat")).clicked() {
                     ui.close();
                 }
                 if ui.button(tr!("Duplicación del teléfono (Android y iOS)…", "Phone Mirroring (Android & iOS)…")).clicked() {
@@ -3032,7 +3001,6 @@ impl App {
             decision = Some(false);
         }
         if refresh_catalog {
-            self.chat_ui.stop();
             self.tiktok_ui.refresh(ctx);
         }
         if let Some(action) = tiktok_action {
@@ -3691,20 +3659,6 @@ impl eframe::App for App {
                 .resizable(false)
                 .exact_size(DOCK_HEIGHT)
                 .show(ui, |ui| self.docks(ui));
-            if self.config.tiktok_chat_panel {
-                let chat_frame = egui::Frame::new().fill(SURFACE).inner_margin(Margin::ZERO);
-                let reconnect = egui::Panel::right("tiktok_chat")
-                    .frame(chat_frame)
-                    .show_separator_line(true)
-                    .resizable(false)
-                    .exact_size(chat_ui::PANEL_WIDTH)
-                    .show(ui, |ui| self.chat_ui.show(ui))
-                    .inner;
-                if reconnect {
-                    let share = self.tiktok_share_url();
-                    self.chat_ui.reconnect(share.as_deref(), &ctx);
-                }
-            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(VOID).inner_margin(Margin::ZERO))
                 .show(ui, |ui| {
@@ -3732,7 +3686,6 @@ impl eframe::App for App {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
-        self.chat_ui.stop();
         #[cfg(windows)]
         crate::platform::sys::stop_show_requests();
         if self.window_place.is_some() {
@@ -4745,7 +4698,6 @@ mod tests {
             tiktok_end: None,
             tiktok_state: TikTokState::Idle,
             tiktok_ui: Default::default(),
-            chat_ui: Default::default(),
             profile_ui: Default::default(),
             font_ui: Default::default(),
             tiktok_then_stream: false,
@@ -5487,39 +5439,6 @@ mod tests {
         i18n::set(Language::Spanish);
     }
 
-    #[test]
-    fn the_tiktok_chat_panel_fits_a_small_window_in_every_language() {
-        let _language = LANGUAGE.lock().unwrap_or_else(|e| e.into_inner());
-        for language in Language::ALL {
-            i18n::set(language);
-            let app = test_app();
-            let ctx = egui::Context::default();
-            apply_theme(&ctx);
-            let size = vec2(900.0, 620.0);
-            let mut shapes = Vec::new();
-            for _ in 0..3 {
-                let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)), ..Default::default() };
-                let mut output = ctx.run_ui(input, |ui| {
-                    egui::Panel::right("tiktok_chat_fit").resizable(false).exact_size(chat_ui::PANEL_WIDTH).show(ui, |ui| app.chat_ui.show(ui));
-                });
-                output.textures_delta.clear();
-                shapes = output.shapes;
-            }
-            let mut pending: Vec<egui::Shape> = shapes.into_iter().map(|c| c.shape).collect();
-            while let Some(shape) = pending.pop() {
-                match shape {
-                    egui::Shape::Vec(inner) => pending.extend(inner),
-                    egui::Shape::Text(text) if !text.galley.text().trim().is_empty() => {
-                        let rect = text.visual_bounding_rect();
-                        assert!(rect.left() >= -1.0 && rect.right() <= size.x + 1.0, "{language:?}: {:?} leaves the window at {rect:?}", text.galley.text());
-                        assert!(!text.galley.elided, "{language:?}: {:?} is cut", text.galley.text());
-                    }
-                    _ => {}
-                }
-            }
-        }
-        i18n::set(Language::Spanish);
-    }
 
     #[test]
     fn scenes_are_switched_with_their_source_and_webcam() {

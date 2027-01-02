@@ -142,9 +142,9 @@ components:
 
 Osh Stream adalah ruang kontrol siaran yang muat di satu jendela. Ruangannya redup dan tenang, bukan hitam pekat: permukaan **matte charcoal** abu-abu hangat (gaya Rustcord / Discord Ash) disusun berlapis dengan selisih luminans kecil dan dipisahkan hairline 1px yang lembut, sehingga mata tidak lelah di sesi panjang dan gambar Preview serta lampu tally tetap jadi pusat perhatian. Setiap lampu punya arti. **Primary Purple** (#7A4CE0) hanya untuk aksi utama (Start Streaming, OK); hijau dipakai hanya di meter dan lampu koneksi. **Soft Violet** (#A87BFF) menandai apa yang dipilih, difokuskan, atau sedang aktif (bar baris terpilih, slider, layer terpilih, badge FX/MON/encoder). **Tally Red** hanya menyala ketika sesuatu benar-benar keluar dari mesin (LIVE, REC), saat clipping, mute, atau error.
 
-Tata letak mengikuti OBS: Preview di tengah; Scenes, Sources, Audio Mixer, dan Controls berderet di bawah; Status Bar di dasar; panel TikTok LIVE Chat di sisi kanan Preview saat diaktifkan. Bingkai jendela frameless memakai title bar kustom dengan kontrol caption ala Windows (Minimize, Maximize/Restore, Close) di kanan. Identitasnya datang dari ketegasan, bukan dekorasi: header dock yang rapat, bar indikator aktif di tepi kiri, meter yang berfungsi seperti instrumen, telemetri monospace yang angkanya tidak bergoyang, dan bingkai monitor studio di sekeliling Preview.
+Tata letak mengikuti OBS: Preview di tengah; Scenes, Sources, Audio Mixer, dan Controls berderet di bawah; Status Bar di dasar. Bingkai jendela frameless memakai title bar kustom dengan kontrol caption ala Windows (Minimize, Maximize/Restore, Close) di kanan. Identitasnya datang dari ketegasan, bukan dekorasi: header dock yang rapat, bar indikator aktif di tepi kiri, meter yang berfungsi seperti instrumen, telemetri monospace yang angkanya tidak bergoyang, dan bingkai monitor studio di sekeliling Preview.
 
-Yang secara eksplisit ditolak: palet abu-biru Yami/Qt OBS lama dan blok seleksi biru penuh; hitam pekat dan aksen neon/mint yang silau (revisi 1 memakai obsidian #0B0C0E + teal #2CC6B0 dan dinilai terlalu keras); gradasi ungu-pink, glow, neon, dan glassmorphism (termasuk panel chat bergaya kaca cair); emoji di UI; kartu di dalam kartu; indikator yang berkedip.
+Yang secara eksplisit ditolak: palet abu-biru Yami/Qt OBS lama dan blok seleksi biru penuh; hitam pekat dan aksen neon/mint yang silau (revisi 1 memakai obsidian #0B0C0E + teal #2CC6B0 dan dinilai terlalu keras); gradasi ungu-pink, glow, neon, dan glassmorphism; emoji di UI; kartu di dalam kartu; indikator yang berkedip.
 
 **Key Characteristics:**
 - Matte charcoal berlapis (void → base → surface → raised → overlay) dengan hairline 1px yang lembut.
@@ -163,7 +163,7 @@ Matte charcoal hangat dengan dua aksen kalem yang masing-masing punya satu tugas
 
 ### Secondary
 - **Soft Violet** (#A87BFF): seleksi dan fokus: bar indikator 3px baris terpilih (Scenes, Sources, sidebar Settings), isi slider volume, outline dan handle layer terpilih di Preview, kursor teks, tepi fokus, titik status Replay.
-- **Violet Bright** (#C3ABFF): teks/badge kecil (FX, MON, encoder, "Replay buffer active", tautan), outline hover layer, cincin handle slider saat aktif, nama pengguna di chat (terbaca jelas di surface).
+- **Violet Bright** (#C3ABFF): teks/badge kecil (FX, MON, encoder, "Replay buffer active", tautan), outline hover layer, dan cincin handle slider saat aktif.
 - **Violet Wash** (#332A45): latar teks terseleksi dan item terpilih di dropdown, tombol hotkey yang menunggu kombinasi.
 - **Selected** (#352E47): latar netral baris terpilih, selalu dipadukan dengan bar violet.
 
@@ -210,7 +210,7 @@ Skala diatur di `theme::apply_theme` lewat `style.text_styles` (Small 10.5, Mono
 ## Layout
 
 - Grid 4pt: 2 / 4 / 6 / 8 / 12 / 16.
-- Struktur OBS dipertahankan: `Panel::top("title_bar")` 36px, `Panel::top("menu")`, `Panel::bottom("status")`, `Panel::bottom("docks")` (tinggi tetap `DOCK_HEIGHT` 256), lalu `Panel::right("tiktok_chat")` 300px saat panel chat aktif, lalu `CentralPanel` (Preview). Panel kanan ditambahkan setelah docks sehingga docks tetap selebar jendela dan panel chat hanya mempersempit area Preview.
+- Struktur OBS dipertahankan: `Panel::top("title_bar")` 36px, `Panel::top("menu")`, `Panel::bottom("status")`, `Panel::bottom("docks")` (tinggi tetap `DOCK_HEIGHT` 256), lalu `CentralPanel` (Preview).
 - Lebar dock tetap 19% / 24% / 31% / 26% dengan celah 4px berwarna `void`. Semuanya harus muat di 900×620 di 12 bahasa tanpa elipsis.
 - Header dock tingginya ±24px, padding horizontal 8px, isi dock berpadding 6px.
 - Preview: kanvas berada di dalam bingkai `void` 6px. Strip info 20px (`PREVIEW_STRIP`) di bawah kanvas: `W×H · fps · zoom%` (Hack 11px) di kiri, tally di kanan; info kiri disembunyikan kalau jendela terlalu sempit.
@@ -254,8 +254,6 @@ Shadow jendela: offset (0,4) blur 14, hitam 31%; popup: (0,2) blur 8, hitam 27%.
 
 **Window Frame & Caption Controls.** Bingkai frameless transparan dengan radius 12px (0 saat maximize) dan border tipis; title bar 36px di atas dengan ikon aplikasi dan judul, kontrol caption Windows di kanan: Minimize, Maximize/Restore (ikon berubah saat maximize), Close. Tiap tombol 46px penuh setinggi title bar; hover memakai `overlay` (neutral untuk Min/Max), Close memakai #C42B1C dengan pressed #AB2216, sudut kanan atas mengikuti radius bingkai saat tidak maximize. Resize 8 arah tetap aktif di tepi dan sudut.
 
-**TikTok LIVE Chat Panel.** Panel kanan 300px dengan latar solid `surface` tanpa glass/blur. Header `raised` + hairline berisi judul Title `text-secondary` ("TikTok LIVE Chat"); baris status berisi titik warna + label (`LIVE` hijau, `Connecting…` amber, `Stopped` `text-faint`) dan tombol `Reconnect` kecil saat Live/Stopped. Daftar pesan dalam `ScrollArea` vertikal yang selalu menempel ke bawah; tiap baris adalah satu `LayoutJob` wrap dengan `nama: teks`, nama memakai warna unik per pengguna (HSV pastel konsisten, bentrok dihindari) dan teks `text`; nama yang sama selalu memakai warna yang sama. Saat belum mulai, link room belum tersedia, atau chat berhenti, tampil catatan singkat `text-secondary` (atau `tally-red-bright` untuk error) di area pesan.
-
 **Status Bar.** `base`, tinggi 24, hairline di atas. Kiri: pesan status (Label; error `tally-red-bright`). Kanan, slot telemetri dengan lebar minimum tetap (Telemetry): tally · kb/s · drop · fps · encoder · CPU · Disk. Antar slot dipisah titik tengah `text-faint`.
 
 **Settings Sidebar.** Item 28px, diam transparan. Aktif: isi `selected` + bar 3px `accent` di kiri, teks `text`. Hover: `raised`. Separator vertikal hairline. Judul grup di halaman: Title + hairline di bawahnya.
@@ -274,9 +272,9 @@ Shadow jendela: offset (0,4) blur 14, hitam 31%; popup: (0,2) blur 8, hitam 27%.
 
 ### Don't:
 - **Don't** memakai merah di luar LIVE/REC/clip/error, termasuk untuk tombol Exit atau Remove.
-- **Don't** memakai gradasi, glow, neon, glassmorphism (termasuk panel chat), atau pasangan ungu-pink.
+- **Don't** memakai gradasi, glow, neon, glassmorphism, atau pasangan ungu-pink.
 - **Don't** memakai emoji atau glyph ikon dari font emoji.
 - **Don't** menumpuk Frame berisi di dalam Frame berisi (kartu di dalam kartu); di dalam dock cukup hairline.
 - **Don't** membuat indikator berkedip atau animasi dekoratif. Transisi state ≤ 150 ms dan hanya untuk hover/press.
-- **Don't** mengubah urutan atau posisi panel OBS (Preview, Scenes, Sources, Audio Mixer, Controls, Status Bar); panel TikTok LIVE Chat adalah tambahan di kanan Preview, bukan pengganti dock.
+- **Don't** mengubah urutan atau posisi panel OBS (Preview, Scenes, Sources, Audio Mixer, Controls, Status Bar).
 - **Don't** mengubah judul dock ke huruf besar lewat kode, karena tes dock membandingkan teks persis.

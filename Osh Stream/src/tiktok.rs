@@ -224,102 +224,6 @@ impl Drop for CatalogJob {
     }
 }
 
-/// One line of a TikTok LIVE's chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ChatMessage {
-    pub user: String,
-    pub text: String,
-}
-
-/// What the chat reader sends while a TikTok LIVE is on.
-#[derive(Debug)]
-pub enum ChatEvent {
-    /// The room page is open and its chat is being read.
-    Connected,
-    Messages(Vec<ChatMessage>),
-    /// Reading stopped, with the reason when it was not asked to stop.
-    Stopped(Option<String>),
-}
-
-/// Reads a TikTok LIVE room's chat in a headless Edge page of the TikTok profile. Dropping it
-/// stops the work and closes the browser.
-pub struct ChatJob {
-    pub rx: Receiver<ChatEvent>,
-    cancel: Arc<AtomicBool>,
-    child: Arc<Mutex<Option<std::process::Child>>>,
-}
-
-impl ChatJob {
-    pub fn start(share_url: String, ctx: eframe::egui::Context) -> Self {
-        let (tx, rx) = mpsc::channel();
-        let cancel = Arc::new(AtomicBool::new(false));
-        let child = Arc::new(Mutex::new(None));
-        let worker = Worker { tx, ctx, cancel: cancel.clone() };
-        #[cfg(windows)]
-        {
-            let child_for_worker = child.clone();
-            let _ = std::thread::Builder::new().name("tiktok-chat".into()).spawn(move || {
-                if let Err(error) = win::run_chat(&worker, &share_url, &child_for_worker)
-                    && !worker.cancelled()
-                {
-                    worker.emit(ChatEvent::Stopped(Some(error)));
-                }
-                worker.ctx.request_repaint();
-            });
-        }
-        Self { rx, cancel, child }
-    }
-
-    pub fn cancel(&self) {
-        self.cancel.store(true, Ordering::Relaxed);
-    }
-}
-
-impl Drop for ChatJob {
-    fn drop(&mut self) {
-        self.cancel();
-        kill_child(&self.child);
-    }
-}
-
-/// Whether `url` is a TikTok web page the chat can be read from.
-pub fn valid_chat_url(url: &str) -> bool {
-    let url = url.trim();
-    let Some(rest) = url.strip_prefix("https://") else { return false };
-    if url.chars().any(char::is_control) {
-        return false;
-    }
-    let host = rest.split(['/', '?', '#']).next().unwrap_or_default().to_ascii_lowercase();
-    host == "tiktok.com" || (host.ends_with(".tiktok.com") && host.len() > ".tiktok.com".len())
-}
-
-/// Reads the batch the page script collected: a JSON array of `[user, text]` pairs.
-pub fn parse_chat_batch(text: &str) -> Vec<ChatMessage> {
-    let Ok(rows) = serde_json::from_str::<Vec<Value>>(text) else { return Vec::new() };
-    rows.into_iter()
-        .filter_map(|row| {
-            let user = row.get(0).and_then(Value::as_str).unwrap_or_default().trim();
-            let text = row.get(1).and_then(Value::as_str).unwrap_or_default().trim();
-            (!user.is_empty() && !text.is_empty() && !is_system_chat(text)).then(|| ChatMessage { user: user.to_owned(), text: text.to_owned() })
-        })
-        .collect()
-}
-
-/// TikTok renders some room-wide notifications in the same containers as comments. They are
-/// deliberately ignored here as a second line of defence after the DOM scraper.
-fn is_system_chat(text: &str) -> bool {
-    let text = text.to_lowercase();
-    [
-        "menjadi penonton",
-        "became the viewer",
-        "became viewer number",
-        "is now watching the live",
-        "started watching the live",
-    ]
-    .iter()
-    .any(|marker| text.contains(marker))
-}
-
 /// How far the login has got, for the settings page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -398,7 +302,7 @@ pub enum EndEvent {
 }
 
 /// Closes the TikTok room the stream was publishing to. TikTok keeps a room listed, with a
-/// frozen frame and its chat, after the ingest disappears; this asks TikTok to end it now.
+/// frozen frame after the ingest disappears; this asks TikTok to end it now.
 pub struct EndJob {
     pub rx: Receiver<EndEvent>,
     cancel: Arc<AtomicBool>,
@@ -490,7 +394,7 @@ mod win {
     use tungstenite::Message;
     use tungstenite::stream::MaybeTlsStream;
 
-    use super::{ChatEvent, EndEvent, Event, Room, RoomRequest, Stage, TikTokCatalog, Worker};
+    use super::{EndEvent, Event, Room, RoomRequest, Stage, TikTokCatalog, Worker};
 
     const EDGE_LOGIN: &str = "https://www.tiktok.com/login";
     const ROOM_CREATE: &str = "https://webcast.tiktok.com/webcast/room/create/?aid=8311&device_platform=web_pc&app_language=en-US&webcast_language=en-US&version_code=180800";
@@ -596,189 +500,6 @@ mod win {
         }
         catalog.fetched_at_unix = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         Ok(catalog)
-    }
-
-    /// The script collecting actual comments and identifiable joins the page has drawn since the
-    /// last call. It keeps a WeakSet of nodes already seen, so each event is returned once.
-    const CHAT_SCRAPE_JS: &str = r#"(() => {
-        try {
-            const seen = window.__oshChatSeen || (window.__oshChatSeen = new WeakSet());
-            const commentSelectors = [
-                '[data-e2e="comment-item"]',
-                '[data-e2e="chat-message"]',
-                '[data-e2e="chat-item"]',
-                '[class*="ChatMessage"]',
-                '[class*="chat-message"]',
-                '[class*="ChatItem"]'
-            ];
-            const textOf = (root, list) => {
-                for (const selector of list) {
-                    const node = root.querySelector(selector);
-                    if (node && node.textContent && node.textContent.trim()) return node.textContent.trim();
-                }
-                return "";
-            };
-            const users = [
-                '[data-e2e="comment-username"]',
-                '[data-e2e="chat-message-username"]',
-                '[data-e2e="chat-user"]',
-                '[class*="username"]',
-                '[class*="Username"]',
-                '[class*="user-name"]',
-                '[class*="UserName"]'
-            ];
-            const texts = [
-                '[data-e2e="comment-text"]',
-                '[data-e2e="chat-message-text"]',
-                '[class*="message-text"]',
-                '[class*="MessageText"]',
-                '[class*="MessageContent"]',
-                '[class*="comment-text"]'
-            ];
-            const out = [];
-            for (const selector of commentSelectors) {
-                for (const item of document.querySelectorAll(selector)) {
-                    if (seen.has(item)) continue;
-                    const user = textOf(item, users).replace(/^@/, "").trim();
-                    const text = textOf(item, texts).trim().replace(/^:\s*/, "");
-                    if (user && text) {
-                        seen.add(item);
-                        out.push([user, text]);
-                    }
-                }
-            }
-
-            const joinSelectors = [
-                '[data-e2e="enter-message"]',
-                '[data-e2e="join-message"]',
-                '[data-e2e="chat-enter-message"]'
-            ];
-            const joinUsers = [
-                '[data-e2e="enter-message-user"]',
-                '[data-e2e="enter-message-username"]',
-                '[data-e2e="join-message-username"]',
-                '[data-e2e="chat-user"]'
-            ];
-            for (const selector of joinSelectors) {
-                for (const item of document.querySelectorAll(selector)) {
-                    if (seen.has(item)) continue;
-                    const user = textOf(item, joinUsers).replace(/^@/, "").trim();
-                    if (user) {
-                        seen.add(item);
-                        out.push([user, "baru bergabung"]);
-                    }
-                }
-            }
-            return JSON.stringify(out);
-        } catch (error) {
-            return "";
-        }
-    })()"#;
-
-    /// Reads a TikTok LIVE room's chat in a headless Edge window of the TikTok profile.
-    pub(super) fn run_chat(
-        worker: &Worker<ChatEvent>,
-        share_url: &str,
-        child: &Arc<Mutex<Option<Child>>>,
-    ) -> Result<(), String> {
-        if !super::valid_chat_url(share_url) {
-            return Err("The TikTok LIVE room link is not valid.".to_owned());
-        }
-        let profile = profile_dir()?;
-        let port = open_browser(worker, &profile, child, "about:blank", true)?;
-        let ws_url = page_socket(port)?;
-        let mut cdp = Cdp::connect(&ws_url, worker.cancel.clone())?;
-        let result = chat_workflow(&mut cdp, worker, port, share_url.trim());
-
-        let _ = cdp.call("Browser.close", json!({}), Duration::from_secs(4));
-        drop(cdp);
-        stop_child(child);
-        result
-    }
-
-    fn chat_workflow(
-        cdp: &mut Cdp,
-        worker: &Worker<ChatEvent>,
-        port: u16,
-        share_url: &str,
-    ) -> Result<(), String> {
-        cdp.call("Page.enable", json!({}), Duration::from_secs(10))?;
-        // The browser's own user agent without its headless mark: TikTok refuses a headless one.
-        let user_agent = crate::platform::sys::http_get(&format!("http://127.0.0.1:{port}/json/version"))
-            .ok()
-            .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-            .and_then(|version| version.get("User-Agent").and_then(Value::as_str).and_then(crate::browser::normal_user_agent));
-        if let Some(user_agent) = user_agent {
-            let _ = cdp.call(
-                "Emulation.setUserAgentOverride",
-                json!({ "userAgent": user_agent }),
-                Duration::from_secs(10),
-            );
-        }
-        let _ = cdp.call("Emulation.setFocusEmulationEnabled", json!({ "enabled": true }), Duration::from_secs(10));
-        cdp.call("Page.navigate", json!({ "url": share_url }), Duration::from_secs(20))?;
-        wait_chat_page(cdp, worker)?;
-        worker.emit(ChatEvent::Connected);
-
-        let mut failures = 0u32;
-        loop {
-            if worker.cancelled() {
-                return Ok(());
-            }
-            match scrape_chat(cdp) {
-                Ok(text) => {
-                    failures = 0;
-                    let messages = super::parse_chat_batch(&text);
-                    if !messages.is_empty() {
-                        worker.emit(ChatEvent::Messages(messages));
-                    }
-                }
-                Err(error) => {
-                    failures += 1;
-                    // A page redraw or a navigation can fail a read for a moment; only a long
-                    // run of failures ends the chat.
-                    if failures >= 10 {
-                        return Err(error);
-                    }
-                }
-            }
-            if worker.cancelled() {
-                return Ok(());
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    }
-
-    fn wait_chat_page(cdp: &mut Cdp, worker: &Worker<ChatEvent>) -> Result<(), String> {
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < deadline {
-            if worker.cancelled() {
-                return Err("Cancelled.".into());
-            }
-            let href = eval_string(cdp, "location.href").unwrap_or_default();
-            if href.starts_with("https://") && href.contains("tiktok.com") {
-                let state = eval_string(cdp, "document.readyState").unwrap_or_default();
-                if state == "complete" {
-                    return Ok(());
-                }
-            }
-            std::thread::sleep(Duration::from_millis(300));
-        }
-        Err("TikTok did not load in time.".into())
-    }
-
-    fn scrape_chat(cdp: &mut Cdp) -> Result<String, String> {
-        let value = cdp.call(
-            "Runtime.evaluate",
-            json!({ "expression": CHAT_SCRAPE_JS, "returnByValue": true }),
-            Duration::from_secs(10),
-        )?;
-        Ok(value
-            .get("result")
-            .and_then(|r| r.get("value"))
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned())
     }
 
     pub(super) fn run_session(
@@ -1639,45 +1360,6 @@ use win::{end_room, run_session};
 #[cfg(windows)]
 pub(crate) use win::edge_path;
 
-#[cfg(test)]
-mod chat_tests {
-    use super::*;
-
-    #[test]
-    fn reads_a_chat_batch_and_drops_empty_rows() {
-        let batch = r#"[["alice","hello"],[" bob ","hi there"],["","no user"],["no text",""],["", ""]]"#;
-        assert_eq!(
-            parse_chat_batch(batch),
-            vec![
-                ChatMessage { user: "alice".into(), text: "hello".into() },
-                ChatMessage { user: "bob".into(), text: "hi there".into() },
-            ]
-        );
-        assert!(parse_chat_batch("").is_empty());
-        assert!(parse_chat_batch("<html>").is_empty());
-    }
-
-    #[test]
-    fn keeps_real_chat_but_drops_system_notifications() {
-        let batch = r#"[["jaki","nama game pls"],["nabil","menjadi penonton nomor 1"],["sari","Became the viewer number 2"]]"#;
-        assert_eq!(
-            parse_chat_batch(batch),
-            vec![ChatMessage { user: "jaki".into(), text: "nama game pls".into() }]
-        );
-    }
-
-    #[test]
-    fn accepts_only_tiktok_web_room_links() {
-        assert!(valid_chat_url("https://www.tiktok.com/@someone/live"));
-        assert!(valid_chat_url("https://tiktok.com/@someone/live"));
-        assert!(valid_chat_url(" https://livecenter.tiktok.com/foo "));
-        assert!(!valid_chat_url("http://www.tiktok.com/@someone/live"));
-        assert!(!valid_chat_url("https://www.tiktok.com.evil.example/@someone/live"));
-        assert!(!valid_chat_url("https://not tiktok.com/x"));
-        assert!(!valid_chat_url("javascript:alert(1)"));
-        assert!(!valid_chat_url(""));
-    }
-}
 
 #[cfg(test)]
 mod catalog_tests {

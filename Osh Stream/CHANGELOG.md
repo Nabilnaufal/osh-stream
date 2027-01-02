@@ -6,21 +6,24 @@ All notable changes to Osh Stream are listed here. The format follows
 
 ## [Unreleased]
 
+## [1.1.8] - 2027-01-02
+
+### Removed
+
+- Removed the TikTok LIVE Chat panel and its browser scraper.
+
 ## [1.1.7] - 2027-01-02
 
 ### Added
 
-- TikTok LIVE chat panel with stable per-user colours, reconnect support, and translations.
 - Vertical OBS-style audio mixer strips and Windows-style titlebar controls.
-- Purple application theme and persisted TikTok chat-panel setting.
+- Purple application theme.
 
 ### Fixed
 
 - Browser Source frames now republish the active composition whenever a browser page produces a
   new screencast frame, so animated overlays such as Gamepad Viewer keep moving instead of staying
   on their first frame.
-- TikTok chat scraping no longer loses messages whose DOM nodes are temporarily only partially
-  rendered.
 
 ## [1.1.0] - 2026-12-15
 

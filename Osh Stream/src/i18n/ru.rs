@@ -751,8 +751,4 @@ pub const TEXT: &[(&str, &str)] = &[
     ("iOS (AirPlay & USB Capture)", "iOS (AirPlay и захват по USB)"),
     ("Auto-crop black bars", "Автоматически обрезать чёрные полосы"),
     ("Removes the black borders the phone app adds when its screen is not 16:9. A crop set by hand is kept.", "Убирает чёрные рамки, которые приложение телефона добавляет, когда его экран не 16:9. Обрезка, заданная вручную, сохраняется."),
-    ("TikTok LIVE Chat", "Чат TikTok LIVE"),
-    ("The TikTok LIVE room link is not available yet.", "Ссылка на комнату TikTok LIVE ещё недоступна."),
-    ("The TikTok LIVE chat stopped.", "Чат TikTok LIVE остановлен."),
-    ("Chat will appear here when you start a TikTok LIVE stream.", "Чат появится здесь, когда вы начнёте трансляцию в TikTok LIVE."),
 ];

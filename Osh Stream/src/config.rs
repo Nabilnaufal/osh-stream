@@ -1069,8 +1069,6 @@ pub struct Config {
     pub notifications: bool,
     /// Show the capture in the preview; off, no preview pictures are made, as when minimized.
     pub preview: bool,
-    /// Show the TikTok LIVE chat panel on the right of the preview.
-    pub tiktok_chat_panel: bool,
     /// Preview pictures a second: more is smoother and uses more CPU. Recordings are not affected.
     pub preview_fps: u32,
     /// The preview rate was looked at once since its default went from 5 to 30: settings still
@@ -1206,7 +1204,6 @@ impl Default for Config {
             minimize_to_tray: false,
             notifications: false,
             preview: true,
-            tiktok_chat_panel: true,
             preview_fps: 30,
             preview_fps_upgraded: false,
             check_updates: false,
