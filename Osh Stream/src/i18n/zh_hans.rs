@@ -215,6 +215,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Dashboard", "控制台"),
     ("Opening TikTok in Microsoft Edge…", "正在 Microsoft Edge 中打开 TikTok…"),
     ("TikTok stream key ready. Start streaming within 5 minutes.", "TikTok 直播密钥已就绪。请在 5 分钟内开始直播。"),
+    ("The TikTok LIVE had no room state; TikTok will close it by timeout.", "TikTok 直播没有房间状态；TikTok 将在超时后关闭它。"),
     ("TikTok: {}", "TikTok: {}"),
     ("Ending the TikTok LIVE…", "正在结束 TikTok 直播…"),
     ("TikTok LIVE ended: viewers no longer see the room.", "TikTok 直播已结束：观众将不再看到直播间。"),

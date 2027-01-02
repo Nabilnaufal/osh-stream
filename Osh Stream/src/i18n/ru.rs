@@ -236,6 +236,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Dashboard", "Панель"),
     ("Opening TikTok in Microsoft Edge…", "Открытие TikTok в Microsoft Edge…"),
     ("TikTok stream key ready. Start streaming within 5 minutes.", "Ключ трансляции TikTok готов. Начните трансляцию в течение 5 минут."),
+    ("The TikTok LIVE had no room state; TikTok will close it by timeout.", "У LIVE в TikTok не было состояния комнаты; TikTok закроет её по тайм-ауту."),
     ("TikTok: {}", "TikTok: {}"),
     ("Ending the TikTok LIVE…", "Завершение LIVE в TikTok…"),
     ("TikTok LIVE ended: viewers no longer see the room.", "LIVE в TikTok завершён: зрители больше не видят комнату."),

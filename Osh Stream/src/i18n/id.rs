@@ -198,6 +198,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Dashboard", "Dasbor"),
     ("Opening TikTok in Microsoft Edge…", "Membuka TikTok di Microsoft Edge…"),
     ("TikTok stream key ready. Start streaming within 5 minutes.", "Stream Key TikTok siap. Mulai streaming dalam 5 menit."),
+    ("The TikTok LIVE had no room state; TikTok will close it by timeout.", "TikTok LIVE tidak memiliki status room; TikTok akan menutupnya setelah timeout."),
     ("TikTok: {}", "TikTok: {}"),
     ("Ending the TikTok LIVE…", "Mengakhiri TikTok LIVE…"),
     ("TikTok LIVE ended: viewers no longer see the room.", "TikTok LIVE berakhir: penonton tidak lagi melihat room."),

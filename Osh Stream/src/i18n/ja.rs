@@ -233,6 +233,7 @@ pub const TEXT: &[(&str, &str)] = &[
     ("Dashboard", "管理画面"),
     ("Opening TikTok in Microsoft Edge…", "Microsoft Edge で TikTok を開いています…"),
     ("TikTok stream key ready. Start streaming within 5 minutes.", "TikTok の配信キーの準備ができました。5 分以内に配信を開始してください。"),
+    ("The TikTok LIVE had no room state; TikTok will close it by timeout.", "TikTok LIVE にルーム状態がありませんでした。TikTok はタイムアウトで閉じます。"),
     ("TikTok: {}", "TikTok: {}"),
     ("Ending the TikTok LIVE…", "TikTok LIVEを終了しています…"),
     ("TikTok LIVE ended: viewers no longer see the room.", "TikTok LIVEを終了しました。視聴者にはルームが表示されません。"),
