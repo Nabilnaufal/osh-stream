@@ -2131,14 +2131,6 @@ impl App {
         }
     }
 
-    /// The room link of the live just created, when there is one.
-    fn tiktok_share_url(&self) -> Option<String> {
-        match &self.tiktok_state {
-            TikTokState::Ready { room, .. } => room.share_url.clone(),
-            _ => None,
-        }
-    }
-
     /// The TikTok block's texts and state, for the settings page.
     fn tiktok_view(&self) -> TikTokView {
         let busy = self.tiktok_job.is_some();
