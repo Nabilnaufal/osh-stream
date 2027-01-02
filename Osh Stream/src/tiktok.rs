@@ -300,9 +300,24 @@ pub fn parse_chat_batch(text: &str) -> Vec<ChatMessage> {
         .filter_map(|row| {
             let user = row.get(0).and_then(Value::as_str).unwrap_or_default().trim();
             let text = row.get(1).and_then(Value::as_str).unwrap_or_default().trim();
-            (!user.is_empty() && !text.is_empty()).then(|| ChatMessage { user: user.to_owned(), text: text.to_owned() })
+            (!user.is_empty() && !text.is_empty() && !is_system_chat(text)).then(|| ChatMessage { user: user.to_owned(), text: text.to_owned() })
         })
         .collect()
+}
+
+/// TikTok renders some room-wide notifications in the same containers as comments. They are
+/// deliberately ignored here as a second line of defence after the DOM scraper.
+fn is_system_chat(text: &str) -> bool {
+    let text = text.to_lowercase();
+    [
+        "menjadi penonton",
+        "became the viewer",
+        "became viewer number",
+        "is now watching the live",
+        "started watching the live",
+    ]
+    .iter()
+    .any(|marker| text.contains(marker))
 }
 
 /// How far the login has got, for the settings page.
@@ -583,24 +598,19 @@ mod win {
         Ok(catalog)
     }
 
-    /// The script collecting the chat lines the page has drawn since the last call. It keeps a
-    /// WeakSet of nodes already seen, so each message is returned once; a selector is picked
-    /// from the room's own markup with tolerant fallbacks.
+    /// The script collecting actual comments and identifiable joins the page has drawn since the
+    /// last call. It keeps a WeakSet of nodes already seen, so each event is returned once.
     const CHAT_SCRAPE_JS: &str = r#"(() => {
         try {
             const seen = window.__oshChatSeen || (window.__oshChatSeen = new WeakSet());
-            const selectors = [
+            const commentSelectors = [
+                '[data-e2e="comment-item"]',
                 '[data-e2e="chat-message"]',
                 '[data-e2e="chat-item"]',
                 '[class*="ChatMessage"]',
                 '[class*="chat-message"]',
                 '[class*="ChatItem"]'
             ];
-            let items = [];
-            for (const selector of selectors) {
-                items = Array.from(document.querySelectorAll(selector));
-                if (items.length) break;
-            }
             const textOf = (root, list) => {
                 for (const selector of list) {
                     const node = root.querySelector(selector);
@@ -609,49 +619,54 @@ mod win {
                 return "";
             };
             const users = [
-                '[data-e2e="chat-user"]',
-                '[data-e2e="chat-message-username"]',
                 '[data-e2e="comment-username"]',
+                '[data-e2e="chat-message-username"]',
+                '[data-e2e="chat-user"]',
                 '[class*="username"]',
                 '[class*="Username"]',
                 '[class*="user-name"]',
                 '[class*="UserName"]'
             ];
             const texts = [
-                '[data-e2e="chat-message-text"]',
                 '[data-e2e="comment-text"]',
+                '[data-e2e="chat-message-text"]',
                 '[class*="message-text"]',
                 '[class*="MessageText"]',
                 '[class*="MessageContent"]',
                 '[class*="comment-text"]'
             ];
             const out = [];
-            for (const item of items) {
-                if (seen.has(item)) continue;
-                let user = textOf(item, users);
-                let text = textOf(item, texts);
-                if (!user || !text) {
-                    const leaves = Array.from(item.querySelectorAll('span, a'))
-                        .map((n) => (n.textContent || "").replace(/\s+/g, " ").trim())
-                        .filter(Boolean);
-                    if (!user && leaves.length) user = leaves[0];
-                    if (!text && leaves.length) text = leaves.slice(1).join(" ");
-                    if (!user || !text) {
-                        const full = (item.textContent || "").replace(/\s+/g, " ").trim();
-                        const cut = full.indexOf(":");
-                        if (cut > 0) {
-                            if (!user) user = full.slice(0, cut).trim();
-                            if (!text) text = full.slice(cut + 1).trim();
-                        } else if (!text) {
-                            text = full;
-                        }
+            for (const selector of commentSelectors) {
+                for (const item of document.querySelectorAll(selector)) {
+                    if (seen.has(item)) continue;
+                    const user = textOf(item, users).replace(/^@/, "").trim();
+                    const text = textOf(item, texts).trim().replace(/^:\s*/, "");
+                    if (user && text) {
+                        seen.add(item);
+                        out.push([user, text]);
                     }
                 }
-                user = (user || "").replace(/^@/, "").trim();
-                text = (text || "").trim().replace(/^:\s*/, "");
-                if (user && text) {
-                    seen.add(item);
-                    out.push([user, text]);
+            }
+
+            const joinSelectors = [
+                '[data-e2e="enter-message"]',
+                '[data-e2e="join-message"]',
+                '[data-e2e="chat-enter-message"]'
+            ];
+            const joinUsers = [
+                '[data-e2e="enter-message-user"]',
+                '[data-e2e="enter-message-username"]',
+                '[data-e2e="join-message-username"]',
+                '[data-e2e="chat-user"]'
+            ];
+            for (const selector of joinSelectors) {
+                for (const item of document.querySelectorAll(selector)) {
+                    if (seen.has(item)) continue;
+                    const user = textOf(item, joinUsers).replace(/^@/, "").trim();
+                    if (user) {
+                        seen.add(item);
+                        out.push([user, "baru bergabung"]);
+                    }
                 }
             }
             return JSON.stringify(out);
@@ -727,12 +742,10 @@ mod win {
                     }
                 }
             }
-            for _ in 0..4 {
-                if worker.cancelled() {
-                    return Ok(());
-                }
-                std::thread::sleep(Duration::from_millis(100));
+            if worker.cancelled() {
+                return Ok(());
             }
+            std::thread::sleep(Duration::from_millis(50));
         }
     }
 
@@ -1642,6 +1655,15 @@ mod chat_tests {
         );
         assert!(parse_chat_batch("").is_empty());
         assert!(parse_chat_batch("<html>").is_empty());
+    }
+
+    #[test]
+    fn keeps_real_chat_but_drops_system_notifications() {
+        let batch = r#"[["jaki","nama game pls"],["nabil","menjadi penonton nomor 1"],["sari","Became the viewer number 2"]]"#;
+        assert_eq!(
+            parse_chat_batch(batch),
+            vec![ChatMessage { user: "jaki".into(), text: "nama game pls".into() }]
+        );
     }
 
     #[test]
